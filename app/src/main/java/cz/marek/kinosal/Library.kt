@@ -12,6 +12,9 @@ class Library(private val store: Store) {
 
     fun fileTitle(m: MediaFile): String = m.titleGuess.ifBlank { m.fileName.substringBeforeLast('.') }
 
+    /** Záložní název dílu, když ho TMDB nemá: z názvu souboru, jinak název seriálu. */
+    fun episodeFileTitle(m: MediaFile): String = m.epTitle?.takeIf { it.isNotBlank() } ?: fileTitle(m)
+
     // ------------------------------------------------------------ metadata s ručními úpravami
     fun movieBase(m: MediaFile): Meta? = store.movieMeta(m.tmdbId)
 
@@ -45,7 +48,7 @@ class Library(private val store: Store) {
             val s = store.show(m.showKey)
             val title = s?.let { showInfo(it).title } ?: fileTitle(m)
             val e = episodeInfo(s, m)
-            return title to listOf(episodeCode(m), e.name).filter { it.isNotBlank() }.joinToString(" – ")
+            return title to listOf(episodeCode(m), e.name.ifBlank { m.epTitle.orEmpty() }).filter { it.isNotBlank() }.joinToString(" – ")
         }
         val info = movieInfo(m)
         return info.title to info.year

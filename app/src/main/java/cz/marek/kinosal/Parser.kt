@@ -4,7 +4,10 @@ import java.text.Normalizer
 
 /** Rozpoznání filmu / epizody z cesty k souboru (obdoba guessit z desktopové verze). */
 object NameParser {
-    data class Parsed(val kind: String, val title: String, val year: Int?, val season: Int?, val episode: Int?)
+    data class Parsed(
+        val kind: String, val title: String, val year: Int?, val season: Int?, val episode: Int?,
+        val epTitle: String? = null,
+    )
 
     private val SXE = Regex("(?iu)(?<![a-z0-9])s(\\d{1,2})[ ._-]*e(\\d{1,3})")
     private val NXN = Regex("(?<![0-9])(\\d{1,2})x(\\d{2,3})(?![0-9])")
@@ -53,7 +56,22 @@ object NameParser {
     }
 
     /** Verze pravidel – při změně se knihovna přeřadí (jen soubory, kterým se změní typ). */
-    const val VERSION = 2
+    const val VERSION = 3
+
+    /** Název dílu: co zbude z názvu souboru po odstranění čísla dílu a názvu seriálu. */
+    fun epTitleOf(st: String, show: String): String? {
+        var t = st
+        SXE.find(t)?.let { t = t.substring(it.range.last + 1) }
+            ?: NXN.find(t)?.let { t = t.substring(it.range.last + 1) }
+            ?: EP_WORD.find(t)?.let { t = t.substring(it.range.last + 1) }
+            ?: LEADING_NUM.find(t)?.let { t = t.substring(it.range.last + 1) }
+        t = clean(t)
+        // název seriálu na začátku pryč („Arabela 05“ → nic)
+        if (show.isNotBlank() && normalize(t).startsWith(normalize(show))) t = clean(t.substring(minOf(t.length, show.length)))
+        t = t.replace(TRAILING_NUM, "").trim(' ', '-', '–', '.', ',')
+        if (t.length < 2 || normalize(t) == normalize(show)) return null
+        return if (t == t.uppercase() && t.any { it.isLetter() }) t.lowercase().replaceFirstChar { it.uppercase() } else t
+    }
 
     /** Číslo dílu z názvu souboru (bez roku, rozlišení apod.). */
     private fun episodeNumber(st: String): Int? {
@@ -68,6 +86,13 @@ object NameParser {
      * [siblings] = kolik videí je ve stejné složce (dodá skener); 3+ videí s čísly v názvu = díly seriálu.
      */
     fun parse(relPath: String, siblings: Int = 0): Parsed {
+        val p = parseRaw(relPath, siblings)
+        if (p.kind != "episode") return p
+        val st = stem(relPath.substringAfterLast('/'))
+        return p.copy(epTitle = try { epTitleOf(st, p.title) } catch (e: Exception) { null })
+    }
+
+    private fun parseRaw(relPath: String, siblings: Int): Parsed {
         val parts = relPath.split('/').filter { it.isNotEmpty() }
         val name = parts.lastOrNull() ?: relPath
         val dirs = parts.dropLast(1)

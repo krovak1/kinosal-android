@@ -136,10 +136,12 @@ class Scanner(
         var n = 0
         for (m in store.allMedia()) {
             if (m.matchState == "manual" || m.matchState == "new") continue
-            val kind = parseRow(m, sib).kind
-            if (kind != m.kind) {
+            val p = parseRow(m, sib)
+            if (p.kind != m.kind) {
                 store.updateIfState(m.id, m.matchState) { it.copy(matchState = "new") }
                 n++
+            } else if (m.kind == "episode" && m.epTitle == null && p.epTitle != null) {
+                store.updateIfState(m.id, m.matchState) { it.copy(epTitle = p.epTitle) }   // jen doplnit název dílu
             }
         }
         store.putInt("parser_version", NameParser.VERSION)
@@ -187,7 +189,7 @@ class Scanner(
                 store.ensureShow(key, tmdbId, p.title)
                 store.updateIfState(r.id, "new") {
                     it.copy(kind = "episode", titleGuess = p.title, yearGuess = p.year, season = p.season,
-                        episode = p.episode, tmdbId = null, showKey = key, matchState = state)
+                        episode = p.episode, tmdbId = null, showKey = key, matchState = state, epTitle = p.epTitle)
                 }
             } else {
                 store.updateIfState(r.id, "new") {

@@ -10,6 +10,7 @@
 - Rozpoznání seriálů: soubory ve složkách „Seriály / Series / TV / Pořady / Večerníčky…“ a ve složkách
   s 3+ očíslovanými videi jsou díly (dřív např. „Návštěvníci/03 - …“ jako film); název seriálu ze složky
   (s diakritikou); „Řada 3“ apod. bez ohledu na velikost písmen; existující knihovna se při skenu přeřadí
+- Název dílu z názvu souboru („03 - Pohádka o dvanácti měsíčkách“), když ho TMDB nemá
 - Filtr: nově „Rozpoznané“ a „Nerozpoznané“
 - Menší vyhledávací pole
 

@@ -355,7 +355,7 @@ fun EpisodeRow(vm: AppVM, show: Show, e: MediaFile, p: Progress?, info: Meta, on
         }
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             val num = e.episode
-            val name = em.name.ifBlank { vm.lib.fileTitle(e) }
+            val name = em.name.ifBlank { vm.lib.episodeFileTitle(e) }
             Text((if (nowPlaying) "▶ " else "") + (if (num != null) "$num. $name" else name),
                 fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (nowPlaying) Accent else MaterialTheme.colorScheme.onBackground)

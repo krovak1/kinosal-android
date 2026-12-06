@@ -49,6 +49,7 @@ data class MediaFile(
     val matchState: String = "new",        // new | matched | failed | manual
     val subs: List<String> = emptyList(),
     val added: Long = System.currentTimeMillis(),
+    val epTitle: String? = null,           // název dílu z názvu souboru („03 - Pohádka…“)
 ) {
     val fileName: String get() = relPath.substringAfterLast('/')
 
@@ -68,6 +69,7 @@ data class MediaFile(
             tmdbId = o.optIntOrNull("tmdb"), showKey = o.optStringOrNull("show"),
             matchState = o.optString("st", "new"), subs = o.optJSONArray("subs").toStringList(),
             added = o.optLong("add", System.currentTimeMillis()),
+            epTitle = o.optStringOrNull("et"),
         )
     }
 }
