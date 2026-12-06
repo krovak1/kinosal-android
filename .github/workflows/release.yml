@@ -1,9 +1,13 @@
-# Sestaví APK a přiloží ho k vydání. Spouští se tagem v* (./"nahraj na git.sh" --vydani) nebo ručně v Actions.
+# Sestaví APK při každém nahrání do main (artefakt) a při vydání ho přiloží k Release.
+# Vydání: tag v* (./"nahraj na git.sh" --vydani) nebo na webu Releases → Draft a new release → Publish.
 name: Sestavení APK
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +26,18 @@ jobs:
       - name: Sestavení
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          set +e
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" != 0 ]; then
+            # chyby kompilace jako veřejné poznámky (viditelné i bez přihlášení)
+            grep -E '^e: |error:|What went wrong|Could not (find|resolve)|> ' build.log | head -60 | while IFS= read -r l; do
+              echo "::error title=Kompilace::${l//%/%25}"
+            done
+            { echo '### Chyby sestavení'; echo '```'; grep -E '^e: |error:|What went wrong|Could not|> ' build.log | head -100; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
+          fi
           VER=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"(.+)".*/\1/')
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/Kinosal-$VER.apk"
@@ -32,11 +47,11 @@ jobs:
           name: kinosal-apk
           path: dist/*.apk
       - name: Vydání
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${{ github.event.release.tag_name || github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Kinosál $VER (Android)" \
             --notes "APK pro Android 8+ (telefon, tablet, Android TV). Instalace: stáhněte APK a povolte instalaci z neznámých zdrojů."
           gh release upload "$TAG" dist/*.apk --clobber
