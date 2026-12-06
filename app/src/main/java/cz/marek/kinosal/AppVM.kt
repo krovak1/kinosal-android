@@ -213,7 +213,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         cancelFlag = false
         scanStatus = "Začínám…"
         scanJob = bg.launch(Dispatchers.IO) {
-            val sc = Scanner(store, progress = { s -> ui { scanStatus = s } }, changed = { ui { bump() } },
+            var lastProgress = 0L
+            val sc = Scanner(store,
+                // hlášení průběhu nejvýš ~3× za sekundu – jinak tisíce složek zahltí hlavní vlákno
+                progress = { s ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgress > 300) { lastProgress = now; ui { scanStatus = s } }
+                },
+                changed = { ui { bump() } },
                 cancelled = { cancelFlag })
             try {
                 if (force) store.deleteAllMeta()

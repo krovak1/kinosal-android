@@ -21,7 +21,16 @@ tap() {     # $1 = text, $2 = krok
 }
 crashcheck() {   # $1 = krok
     local f; f=$(adb logcat -d -b crash 2>/dev/null; adb logcat -d 2>/dev/null | grep -A 30 "FATAL EXCEPTION" | head -60)
-    if echo "$f" | grep -q "$PKG\|FATAL"; then fail "PÁD po kroku $1" "$(echo "$f" | grep -A 25 'FATAL EXCEPTION' | head -40)"; adb logcat -c; fi
+    if echo "$f" | grep -q "$PKG\|FATAL"; then
+        # jen podstatné řádky: výjimky, „Caused by“ a místa v našem kódu
+        local key; key=$(echo "$f" | grep -E "Caused by|Exception|Error|at cz\.marek" | grep -v "^--" | awk '!seen[$0]++' | head -14)
+        fail "PÁD po kroku $1" "$key"
+        local i=0
+        echo "$f" | grep -E "Caused by|at cz\.marek" | awk '!seen[$0]++' | head -12 | while IFS= read -r l; do
+            i=$((i+1)); echo "::error title=Příčina $i ($1)::$(echo "$l" | sed 's/^.*AndroidRuntime: //' | cut -c1-300)"
+        done
+        adb logcat -c
+    fi
     if ! adb shell pidof $PKG >/dev/null; then fail "Aplikace neběží po kroku $1" "proces nenalezen"; fi
 }
 
