@@ -82,27 +82,40 @@ tap "Pel" "03-filmy" || tap "Matrix" "03-filmy"; sleep 4; crashcheck "detail"; u
 tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"
 playcheck "05-prehravani"
 
-# 4) celá obrazovka a zpět, otočení
-tap "Celá obrazovka" "05-prehravani" && sleep 4; ui "06-cela-obrazovka"
-adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"; ui "07-zpet"
+# 4) celá obrazovka a zpět (nejdřív klepnout na video, ať je vidět ovládání), otočení
+showctl() { local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); adb shell input tap $((W / 2)) $((W * 9 / 32 + 90)); sleep 0.7; }
+showctl; ui "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
+adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
+showctl; ui "07-zpet"
+python3 scripts/ci_ui.py texts "shots/07-zpet.xml" | grep -q "Celá obrazovka" && note "Zpět z celé obrazovky OK" "video je zase nahoře" || fail "Zpět z celé obrazovky" "po Zpět není video nahoře"
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
 adb shell settings put system user_rotation 0; sleep 4; crashcheck "otočení zpět"
+showctl; ui "08a-ovladani"; tap "Zavřít přehrávání" "08a-ovladani"; sleep 2
+
+# návrat na hlavní obrazovku knihovny (tlačítko „Aktualizovat knihovnu“ je jen tam)
+home() {
+    for i in 1 2 3 4; do
+        ui "$1-$i"
+        local t; t=$(python3 scripts/ci_ui.py texts "shots/$1-$i.xml")
+        echo "$t" | grep -q "Aktualizovat knihovnu" && { cp "shots/$1-$i.xml" "shots/$1.xml"; return 0; }
+        if echo "$t" | grep -q "Chrome"; then adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3; continue; fi
+        adb shell input keyevent KEYCODE_BACK; sleep 2
+    done
+    fail "Návrat na knihovnu" "nepodařilo se vrátit na hlavní obrazovku"; return 1
+}
 
 # 4b) MP4 s indexem na konci a diakritikou/čárkou/# v názvu
-adb shell input keyevent KEYCODE_BACK; sleep 2; ui "08b-zpet"
-tap "Filmy" "08b-zpet"; sleep 3; ui "08c-filmy"
+home "08b-knihovna" && tap "Filmy" "08b-knihovna"; sleep 3; ui "08c-filmy"
 tap "Hal" "08c-filmy" && sleep 4 && ui "08d-detail-mp4" && tap "Přehrát" "08d-detail-mp4" && sleep 14 && crashcheck "přehrávání MP4" && playcheck "08e-prehravani-mp4"
+showctl; ui "08f"; tap "Zavřít přehrávání" "08f"; sleep 2
 
-# 5) seriál
-adb shell input keyevent KEYCODE_BACK; sleep 2; ui "09-zpet2"
-tap "Seriály" "09-zpet2" && sleep 4; ui "10-serialy"
-tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-serial"
-
-# 5b) seriál bez S01E02 v názvu musí být mezi seriály; velký soubor 20 Mb/s s AC3 musí hrát
+# 5) seriály: Breaking Bad + Návštěvníci (bez S01E02 v názvu) mezi seriály, velký soubor 20 Mb/s s AC3 musí hrát
+home "09-knihovna" && tap "Seriály" "09-knihovna" && sleep 4; ui "10-serialy"
 T10=$(python3 scripts/ci_ui.py texts "shots/10-serialy.xml")
-if echo "$T10" | grep -q "Návštěvníci"; then note "Rozpoznání seriálu OK" "Návštěvníci jsou mezi seriály"; else fail "Rozpoznání seriálu" "Návštěvníci nejsou mezi seriály: $T10"; fi
-adb shell input keyevent KEYCODE_BACK; sleep 2; ui "11b-serialy"
+echo "$T10" | grep -q "Návštěvníci" && note "Rozpoznání seriálu OK" "Návštěvníci jsou mezi seriály" || fail "Rozpoznání seriálu" "Návštěvníci nejsou mezi seriály: $T10"
+tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-serial"
+home "11b-knihovna" && tap "Seriály" "11b-knihovna" && sleep 3 && ui "11b-serialy"
 tap "Návštěvníci" "11b-serialy" && sleep 4 && ui "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
 
 # 6) restart aplikace (načtení uložené knihovny)
