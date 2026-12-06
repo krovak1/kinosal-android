@@ -2,6 +2,17 @@
 
 
 
+
+## 1.3.0
+- Přehrávání velkých souborů přes Wi-Fi: čtení ze Samby dopředu v několika blocích souběžně (dřív se video
+  „pořád načítalo“), velikost bloku podle serveru, vyrovnávací paměť až 2 minuty
+- Při načítání se na videu ukáže diagnostika: staženo, rychlost, formát videa a zvuku, chyba Samby
+- Rozpoznání seriálů: soubory ve složkách „Seriály / Series / TV / Pořady / Večerníčky…“ a ve složkách
+  s 3+ očíslovanými videi jsou díly (dřív např. „Návštěvníci/03 - …“ jako film); název seriálu ze složky
+  (s diakritikou); „Řada 3“ apod. bez ohledu na velikost písmen; existující knihovna se při skenu přeřadí
+- Filtr: nově „Rozpoznané“ a „Nerozpoznané“
+- Menší vyhledávací pole
+
 ## 1.2.1
 - Přehrávání: když server zamítne dotaz na velikost souboru, vezme se z knihovny (dřív „Source error“);
   při zamítnutém GENERIC_READ se zkusí jen čtení dat

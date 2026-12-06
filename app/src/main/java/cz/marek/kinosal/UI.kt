@@ -3,6 +3,7 @@ package cz.marek.kinosal
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -197,18 +198,7 @@ fun MainPane(
 ) {
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = vm.query,
-                onValueChange = { vm.query = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                placeholder = { Text("Hledat film nebo seriál…") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                trailingIcon = {
-                    if (vm.query.isNotEmpty()) IconButton(onClick = { vm.query = "" }) { Icon(Icons.Default.Close, "Smazat") }
-                },
-            )
+            CompactSearch(vm.query, { vm.query = it }, Modifier.weight(1f))
             val active = (if (vm.filterState > 0) 1 else 0) + (if (vm.filterGenre != null) 1 else 0)
             IconButton(onClick = onFilter) {
                 BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
@@ -543,4 +533,35 @@ fun CenterText(text: String) {
 @Composable
 fun SimpleList(items: List<PosterItem>, onClick: (PosterItem) -> Unit) {
     LazyColumn { items(items, key = { it.key }) { ListPoster(it) { onClick(it) } } }
+}
+
+/** Kompaktní vyhledávací pole (40 dp) – standardní OutlinedTextField je na telefonu zbytečně vysoký. */
+@Composable
+fun CompactSearch(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(color = scheme.onSurface, fontSize = 14.sp),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent),
+        modifier = modifier.height(40.dp),
+        decorationBox = { inner ->
+            Row(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(Surface2).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Search, null, tint = Dim, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Text("Hledat…", color = Dim, fontSize = 14.sp, maxLines = 1)
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    Icon(Icons.Default.Close, "Smazat", tint = Dim,
+                        modifier = Modifier.size(18.dp).clickable { onChange("") })
+                }
+            }
+        },
+    )
 }

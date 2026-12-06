@@ -457,7 +457,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(ctx, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(store)))
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 2_500, 5_000).build())
+            // start po 1,5 s v zásobě (4K přes Wi-Fi), pak držet až 2 min dopředu; čas má přednost před velikostí
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20_000, 120_000, 1_500, 3_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build())
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                 true,
@@ -564,6 +568,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverrides().build()
+        SmbStats.reset()
         p.setMediaItem(item, maxOf(0L, start - 3000))
         p.prepare()
         p.playWhenReady = true

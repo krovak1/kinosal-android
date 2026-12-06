@@ -1,0 +1,1 @@
+Rychlejší načítání velkých videí přes Wi-Fi, diagnostika načítání, lepší rozpoznání seriálů, filtr Rozpoznané/Nerozpoznané, menší vyhledávání.

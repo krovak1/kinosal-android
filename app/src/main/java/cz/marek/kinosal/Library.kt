@@ -202,7 +202,7 @@ class Library(private val store: Store) {
             Triple("Délka", "runtime", true),
             Triple("Naposledy sledované", "lastWatched", true),
         )
-        val FILTERS = listOf("Vše", "Nezhlédnuté", "Rozkoukané", "Zhlédnuté")
+        val FILTERS = listOf("Vše", "Nezhlédnuté", "Rozkoukané", "Zhlédnuté", "Rozpoznané", "Nerozpoznané")
 
         private val collator: Collator = Collator.getInstance(Locale("cs", "CZ")).apply { strength = Collator.SECONDARY }
 
@@ -228,6 +228,8 @@ class Library(private val store: Store) {
                 1 -> r = r.filter { !it.watched }
                 2 -> r = r.filter { it.inProgress }
                 3 -> r = r.filter { it.watched }
+                4 -> r = r.filter { it.tmdbId != null }        // spárované s TMDB
+                5 -> r = r.filter { it.tmdbId == null }        // bez metadat – k opravě shody
             }
             if (!genre.isNullOrEmpty()) r = r.filter { genre in it.genres }
             if (query.isNotBlank()) {

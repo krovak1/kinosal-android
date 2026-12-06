@@ -116,17 +116,44 @@ class Scanner(
         }
     }
 
+    /** Počet videí v každé složce – nápověda pro rozpoznání seriálů. */
+    private fun siblingsByDir(): Map<String, Int> =
+        store.allMedia().groupingBy { "${it.sourceId}|${it.relPath.substringBeforeLast('/', "")}" }.eachCount()
+
+    private fun parseRow(r: MediaFile, sib: Map<String, Int>): NameParser.Parsed = try {
+        NameParser.parse(r.relPath, sib["${r.sourceId}|${r.relPath.substringBeforeLast('/', "")}"] ?: 0)
+    } catch (e: Exception) {          // nečekaný název nesmí shodit celý sken
+        NameParser.Parsed("movie", r.fileName.substringBeforeLast('.'), null, null, null)
+    }
+
+    /**
+     * Po zlepšení pravidel (NameParser.VERSION) přeřadit soubory, kterým nové rozpoznání dá jiný typ
+     * (film ↔ díl). Ručně opravené („manual“) se nemění.
+     */
+    fun reclassify() {
+        if (store.getInt("parser_version", 1) >= NameParser.VERSION) return
+        val sib = siblingsByDir()
+        var n = 0
+        for (m in store.allMedia()) {
+            if (m.matchState == "manual" || m.matchState == "new") continue
+            val kind = parseRow(m, sib).kind
+            if (kind != m.kind) {
+                store.updateIfState(m.id, m.matchState) { it.copy(matchState = "new") }
+                n++
+            }
+        }
+        store.putInt("parser_version", NameParser.VERSION)
+        if (n > 0) progress("Přeřazuji $n souborů (film/seriál)…")
+    }
+
     fun matchNew() {
+        val sib = siblingsByDir()
         val rows = store.allMedia().filter { it.matchState == "new" }
         rows.forEachIndexed { i, r ->
             if (cancelled()) return
             val cur = store.media(r.id) ?: return@forEachIndexed
             if (cur.matchState != "new") return@forEachIndexed   // mezitím ručně opraveno
-            val p = try {
-                NameParser.parse(r.relPath)
-            } catch (e: Exception) {          // nečekaný název nesmí shodit celý sken
-                NameParser.Parsed("movie", r.fileName.substringBeforeLast('.'), null, null, null)
-            }
+            val p = parseRow(r, sib)
             if (i % 5 == 0 || i == rows.size - 1) progress("Rozpoznávám (${i + 1}/${rows.size}): ${p.title}")
             var tmdbId: Int? = null
             var state = "new"
@@ -212,6 +239,7 @@ class Scanner(
 
     fun run(forceMeta: Boolean = false) {
         scanSources()
+        reclassify()
         matchNew()
         fetchMeta(forceMeta)
         store.save()

@@ -171,6 +171,28 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
 
         if (vm.buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            // diagnostika: po 3 s načítání ukázat, kolik se stahuje a jakou rychlostí (a co je to za video)
+            var since by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(Unit) { since = System.currentTimeMillis() }
+            var tick by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+            if (tick >= 3 && !vm.inPip) {
+                val mb = SmbStats.bytes / 1_048_576.0
+                val rate = SmbStats.rate / 1_048_576.0
+                val vf = p?.videoFormat
+                val af = p?.audioFormat
+                val info = buildList {
+                    add("Načítám… %.1f MB · %.1f MB/s".format(mb, rate))
+                    if (vf != null) add("Video: ${vf.sampleMimeType?.substringAfter('/')} ${vf.width}×${vf.height}" +
+                        (if (vf.bitrate > 0) " · ${vf.bitrate / 1_000_000} Mb/s" else ""))
+                    if (af != null) add("Zvuk: ${af.sampleMimeType?.substringAfter('/')} ${af.channelCount} kan.")
+                    SmbStats.lastError?.let { add("Samba: $it") }
+                    if (vf == null && tick > 10) add("Formát videa zatím neznámý – soubor se otevírá")
+                }
+                Text(info.joinToString("\n"), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 6.dp))
+            }
         }
         val err = vm.playError
         if (err != null && !vm.inPip) {

@@ -99,6 +99,12 @@ adb shell input keyevent KEYCODE_BACK; sleep 2; ui "09-zpet2"
 tap "Seriály" "09-zpet2" && sleep 4; ui "10-serialy"
 tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-serial"
 
+# 5b) seriál bez S01E02 v názvu musí být mezi seriály; velký soubor 20 Mb/s s AC3 musí hrát
+T10=$(python3 scripts/ci_ui.py texts "shots/10-serialy.xml")
+if echo "$T10" | grep -q "Návštěvníci"; then note "Rozpoznání seriálu OK" "Návštěvníci jsou mezi seriály"; else fail "Rozpoznání seriálu" "Návštěvníci nejsou mezi seriály: $T10"; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2; ui "11b-serialy"
+tap "Návštěvníci" "11b-serialy" && sleep 4 && ui "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
+
 # 6) restart aplikace (načtení uložené knihovny)
 adb shell am force-stop $PKG; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity

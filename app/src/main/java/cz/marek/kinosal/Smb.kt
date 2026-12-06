@@ -18,6 +18,9 @@ import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
 import java.io.IOException
 import java.util.EnumSet
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /** Sdílená připojení k Samba serverům (SMB2/3 přes smbj). */
@@ -100,17 +103,55 @@ object SmbPool {
     fun uri(sourceId: String, rel: String): Uri = Uri.parse(PathCodec.uriString(sourceId, rel))
 }
 
-/** Media3 DataSource, který čte video přímo ze Samby (pozicové čtení s 1MB bufferem → přetáčení). */
+/** Statistika čtení pro diagnostiku v přehrávači (načteno, rychlost). */
+object SmbStats {
+    @Volatile var bytes = 0L
+    @Volatile var rate = 0L               // B/s (klouzavý průměr)
+    @Volatile var lastError: String? = null
+    private var winStart = System.currentTimeMillis()
+    private var winBytes = 0L
+
+    @Synchronized
+    fun add(n: Int) {
+        bytes += n
+        winBytes += n
+        val now = System.currentTimeMillis()
+        val dt = now - winStart
+        if (dt >= 1000) {
+            rate = (rate + winBytes * 1000 / dt) / 2
+            winStart = now
+            winBytes = 0
+        }
+    }
+
+    fun reset() { bytes = 0; rate = 0; lastError = null }
+}
+
+/**
+ * Media3 DataSource, který čte video přímo ze Samby.
+ * Čte DOPŘEDU v několika blocích souběžně (pipelining) – přes Wi-Fi jinak každý blok čeká na odezvu
+ * serveru a velké soubory (4K, H.265) se „pořád načítají“.
+ */
 @OptIn(UnstableApi::class)
 class SmbDataSource(private val store: Store) : BaseDataSource(true) {
+    companion object {
+        private const val CHUNK = 512 * 1024        // velikost jednoho požadavku
+        private const val AHEAD = 6                  // kolik bloků držet rozpracovaných (~3 MB)
+        private val pool: ExecutorService = Executors.newFixedThreadPool(12) { r ->
+            Thread(r, "smb-read").apply { isDaemon = true }
+        }
+    }
+
     private var file: com.hierynomus.smbj.share.File? = null
     private var uri: Uri? = null
     private var pos = 0L
     private var end = 0L
-    private val buf = ByteArray(1 shl 20)
-    private var bufStart = 0L
-    private var bufLen = 0
+    private var nextFetch = 0L
+    private val pending = ArrayDeque<Pair<Long, Future<ByteArray>>>()
+    private var cur: ByteArray? = null
+    private var curStart = 0L
     private var opened = false
+    private var chunk = CHUNK
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
@@ -126,11 +167,20 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
                 SmbPool.openRead(src, rel)
             }
         } catch (e: IOException) {
+            SmbStats.lastError = e.message
             throw e
         } catch (t: Throwable) {              // přehrávač zvládne jen IOException – jinak by aplikace spadla
-            throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
+            SmbStats.lastError = "${t.javaClass.simpleName}: ${t.message}"
+            throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message} (soubor: $rel)", t)
         }
         file = f
+        // blok nesmí být větší, než server dovolí (starší NAS se SMB 2.0 jen 64 kB)
+        chunk = try {
+            minOf(CHUNK, SmbPool.share(src).treeConnect.session.connection.negotiatedProtocol.maxReadSize)
+                .coerceAtLeast(64 * 1024)
+        } catch (t: Throwable) {
+            64 * 1024
+        }
         // velikost: ze serveru, jinak z knihovny (ze seznamu složky); některé servery dotaz na atributy zamítnou
         val size = try {
             f.fileInformation.standardInformation.endOfFile
@@ -145,47 +195,82 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
             known -> size
             else -> Long.MAX_VALUE                     // neznámá délka – číst až do konce souboru
         }
-        bufLen = 0
-        bufStart = 0
+        nextFetch = pos
+        cur = null
+        pending.clear()
+        fill()
         opened = true
         transferStarted(dataSpec)
         return if (end == Long.MAX_VALUE) C.LENGTH_UNSET.toLong() else end - pos
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (pos >= end) return C.RESULT_END_OF_INPUT
-        if (pos < bufStart || pos >= bufStart + bufLen) {
-            val f = file ?: throw IOException("Soubor není otevřený")
-            bufStart = pos
-            val want = minOf(buf.size.toLong(), end - pos).toInt()
-            var got = 0
-            try {
-                while (got < want) {
-                    val r = f.read(buf, bufStart + got, got, want - got)
+    /** Doplní frontu rozpracovaných bloků. */
+    private fun fill() {
+        val f = file ?: return
+        val ahead = maxOf(AHEAD, (3 * 1024 * 1024) / chunk).coerceAtMost(24)    // ~3 MB dopředu
+        while (pending.size < ahead && nextFetch < end) {
+            val start = nextFetch
+            val len = minOf(chunk.toLong(), end - start).toInt()
+            nextFetch += len
+            pending.addLast(start to pool.submit<ByteArray> {
+                val b = ByteArray(len)
+                var got = 0
+                var tries = 0
+                while (got < len) {
+                    val r = try {
+                        f.read(b, start + got, got, len - got)
+                    } catch (e: RuntimeException) {
+                        // server zatím nepřidělil dost „kreditů“ pro souběžné požadavky → chvíli počkat a zkusit znovu
+                        if (tries++ < 40 && (e.message ?: "").contains("credit", ignoreCase = true)) {
+                            Thread.sleep(50); continue
+                        }
+                        throw e
+                    }
                     if (r <= 0) break
                     got += r
                 }
-            } catch (e: IOException) {
-                throw e
-            } catch (t: Throwable) {          // výpadek spojení apod. → řízená chyba přehrávání, ne pád
-                bufLen = 0
-                throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
-            }
-            bufLen = got
-            if (got == 0) return C.RESULT_END_OF_INPUT
+                if (got < len) b.copyOf(got) else b
+            })
         }
-        val avail = (bufStart + bufLen - pos).toInt()
-        val n = minOf(length, avail)
-        System.arraycopy(buf, (pos - bufStart).toInt(), buffer, offset, n)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (pos >= end) return C.RESULT_END_OF_INPUT
+        var c = cur
+        if (c == null || pos >= curStart + c.size) {
+            fill()
+            val (start, fut) = pending.removeFirstOrNull() ?: return C.RESULT_END_OF_INPUT
+            c = try {
+                fut.get(90, TimeUnit.SECONDS)
+            } catch (e: java.util.concurrent.ExecutionException) {
+                val t = e.cause ?: e
+                SmbStats.lastError = "${t.javaClass.simpleName}: ${t.message}"
+                throw if (t is IOException) t else IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                SmbStats.lastError = "Server neodpovídá (90 s)"
+                throw IOException("Samba: server neodpovídá", e)
+            }
+            if (c.isEmpty()) return C.RESULT_END_OF_INPUT       // konec souboru (neznámá délka)
+            cur = c
+            curStart = start
+            fill()
+        }
+        val off = (pos - curStart).toInt()
+        val n = minOf(length, c.size - off)
+        System.arraycopy(c, off, buffer, offset, n)
         pos += n
         bytesTransferred(n)
+        SmbStats.add(n)
         return n
     }
 
     override fun getUri(): Uri? = uri
 
     override fun close() {
+        pending.forEach { (_, f) -> f.cancel(false) }
+        pending.clear()
+        cur = null
         try {
             file?.close()
         } catch (_: Exception) {
