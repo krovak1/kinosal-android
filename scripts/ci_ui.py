@@ -29,6 +29,16 @@ def main():
             if t and t not in seen:
                 seen.append(t)
         print(" | ".join(seen)[:1500])
+    elif cmd == "layout":
+        # přehled rozložení: třída, poloha a text prvků (pro ladění testu)
+        out = []
+        for n in ns:
+            c = (n.get("class") or "").split(".")[-1]
+            t = label(n)[:18]
+            if c in ("View", "TextView", "Button", "ImageView") and not t:
+                continue
+            out.append(f"{c}{n.get('bounds')}{':' + t if t else ''}")
+        print(" ; ".join(out)[:900])
     elif cmd == "video":
         # střed plochy videa (PlayerView / SurfaceView) – funguje na výšku i naležato
         for n in ns:

@@ -103,6 +103,7 @@ playcheck "05-prehravani"
 showctl "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
 adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
 showctl "07-zpet"
+note "Rozložení 07" "$(adb shell wm size | tr -d '\r') rot=$(adb shell dumpsys window displays | grep -o 'mCurrentRotation=[^ ]*' | head -1 | tr -d '\r') :: $(python3 scripts/ci_ui.py layout shots/07-zpet.xml)"
 python3 scripts/ci_ui.py texts "shots/07-zpet.xml" | grep -q "Celá obrazovka" && note "Zpět z celé obrazovky OK" "video je zase nahoře" || fail "Zpět z celé obrazovky" "po Zpět není video nahoře"
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
