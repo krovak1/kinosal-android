@@ -1,6 +1,14 @@
 # Změny
 
 
+
+## 1.2.1
+- Přehrávání: když server zamítne dotaz na velikost souboru, vezme se z knihovny (dřív „Source error“);
+  při zamítnutém GENERIC_READ se zkusí jen čtení dat
+- Externí titulky, které se nepodaří načíst, už neshodí video – pustí se bez nich
+- Chyba přehrávání ukáže celou příčinu, tlačítka „Zkusit znovu“ a „Kopírovat“
+- Test v emulátoru: SMB3, MP4 s indexem na konci, názvy s diakritikou/čárkou/#, ověření, že video opravdu hraje
+
 ## 1.2.0
 - **Oprava pádu při každém spuštění, jakmile byl nastavený Samba zdroj** („Cannot modify a state object in
   a read-only snapshot“ – ViewModel vznikal uvnitř snímku jen pro čtení a hned spouštěl sken)

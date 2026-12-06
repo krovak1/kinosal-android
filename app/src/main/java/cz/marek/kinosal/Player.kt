@@ -174,9 +174,23 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
         }
         val err = vm.playError
         if (err != null && !vm.inPip) {
-            Text("Chyba přehrávání: $err", color = Bad, fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.Center).padding(16.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(12.dp))
+            Column(Modifier.align(Alignment.Center).padding(12.dp).clip(RoundedCornerShape(8.dp))
+                .background(Color(0xE6000000)).padding(12.dp).verticalScroll(rememberScrollState())) {
+                Text("Chyba přehrávání", color = Bad, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(err, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+                Row {
+                    TextButton(onClick = { vm.retry() }) { Text("Zkusit znovu", color = Color.White) }
+                    TextButton(onClick = {
+                        try {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            val m = vm.current
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Kinosál – chyba přehrávání",
+                                "Kinosál ${BuildConfig.VERSION_NAME}\nSoubor: ${m?.relPath}\n$err"))
+                            vm.message = "Chyba zkopírována do schránky"
+                        } catch (_: Exception) {}
+                    }) { Text("Kopírovat", color = Color.White) }
+                }
+            }
         }
 
         if (showControls) {

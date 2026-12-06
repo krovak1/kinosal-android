@@ -118,6 +118,9 @@ class Store(context: Context) {
     // ============================================================ soubory
     fun allMedia(): List<MediaFile> = synchronized(lock) { media.values.toList() }
     fun media(id: Long?): MediaFile? = if (id == null) null else synchronized(lock) { media[id] }
+    fun mediaByPath(sourceId: String, rel: String): MediaFile? =
+        synchronized(lock) { pathIndex[pk(sourceId, rel)]?.let { media[it] } }
+
     fun mediaOf(sourceId: String): List<MediaFile> = synchronized(lock) { media.values.filter { it.sourceId == sourceId } }
 
     /** Vloží nový soubor nebo aktualizuje velikost/titulky. Vrací true, pokud je nový. */

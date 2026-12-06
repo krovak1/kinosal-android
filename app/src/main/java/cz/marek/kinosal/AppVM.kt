@@ -102,6 +102,22 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var scanJob: Job? = null
     private var cancelFlag = false
     private var autoSubsChecked = false
+    private var retriedWithoutSubs = false
+
+    /** Celá příčina chyby (Media3 hlásí jen „Source error“, skutečný důvod je v cause). */
+    fun describeError(e: Throwable): String {
+        val parts = mutableListOf<String>()
+        if (e is PlaybackException) parts += e.errorCodeName
+        var c: Throwable? = e
+        var depth = 0
+        while (c != null && depth < 6) {
+            val msg = c.message?.takeIf { it.isNotBlank() }
+            parts += "${c.javaClass.simpleName}${if (msg != null) ": $msg" else ""}"
+            c = c.cause.takeIf { it !== c }
+            depth++
+        }
+        return parts.distinct().joinToString("\n← ")
+    }
 
     init {
         // metadata z disku do paměti na pozadí → první zobrazení knihovny se neseká
@@ -465,7 +481,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                playError = error.message ?: error.errorCodeName
+                // externí titulky se nepodařilo načíst → pustit video znovu bez nich
+                val m = current
+                if (m != null && m.subs.isNotEmpty() && !retriedWithoutSubs) {
+                    retriedWithoutSubs = true
+                    val pos = player?.currentPosition ?: 0L
+                    message = "Titulky se nepodařilo načíst – přehrávám bez nich."
+                    play(m.id, pos, withSubs = false)
+                    return
+                }
+                playError = describeError(error)
+                android.util.Log.e("Kinosal", "Chyba přehrávání: $playError", error)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -509,7 +535,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         else -> null
     }
 
-    fun play(mediaId: Long, startMs: Long? = null) {
+    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true) {
         val m = store.media(mediaId) ?: return
         val src = store.source(m.sourceId)
         if (src == null) {
@@ -518,11 +544,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         val p = ensurePlayer()
         if (current != null) saveProgress()
+        if (withSubs) retriedWithoutSubs = false
         current = m
         playError = null
         autoSubsChecked = false
         val start = startMs ?: store.progress(m.id)?.let { if (it.inProgress) it.position else 0L } ?: 0L
-        val subs = m.subs.mapNotNull { rel ->
+        val subs = if (!withSubs) emptyList() else m.subs.mapNotNull { rel ->
             val mime = subMime(rel) ?: return@mapNotNull null
             val name = rel.substringAfterLast('/')
             val parts = name.lowercase().split('.')
@@ -576,6 +603,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun nextEpisode(): MediaFile? = current?.let { store.nextEpisode(it.id) }
+
+    fun retry() {
+        val m = current ?: return
+        val pos = player?.currentPosition ?: 0L
+        play(m.id, pos)
+    }
 
     fun playNext() {
         val n = nextEpisode() ?: return

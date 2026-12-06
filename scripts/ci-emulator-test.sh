@@ -34,6 +34,23 @@ crashcheck() {   # $1 = krok
     if ! adb shell pidof $PKG >/dev/null; then fail "Aplikace neběží po kroku $1" "proces nenalezen"; fi
 }
 
+# Ověří, že video opravdu hraje: klepnutí na video ukáže ovládání s časem (m:ss) a nesmí být „Chyba přehrávání“.
+playcheck() {
+    local W H; read W H < <(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | tr 'x' ' ')
+    adb shell input tap $((W / 2)) $((W * 9 / 32 + 90))     # střed videa nahoře
+    sleep 1; ui "$1"
+    local t; t=$(python3 scripts/ci_ui.py texts "shots/$1.xml")
+    if echo "$t" | grep -q "Chyba přehrávání"; then
+        fail "Přehrávání selhalo ($1)" "$(echo "$t" | tr '|' '\n' | grep -A4 'Chyba přehrávání' | head -8)"
+        note "Log přehrávače" "$(adb logcat -d | grep -i -E 'Kinosal|ExoPlayer|PlaybackException|Samba|SMB' | tail -25)"
+    elif echo "$t" | grep -qE '(^| )0:0[3-9]|0:[1-5][0-9]'; then
+        note "Přehrávání OK ($1)" "čas na videu: $(echo "$t" | grep -oE '[0-9]+:[0-9]{2}' | head -2 | tr '\n' ' ')"
+    else
+        fail "Přehrávání neběží ($1)" "na videu není čas ani chyba: $t"
+        note "Log přehrávače" "$(adb logcat -d | grep -i -E 'Kinosal|ExoPlayer|PlaybackException|Samba|SMB' | tail -25)"
+    fi
+}
+
 adb install -r "$APK" || { fail "Instalace" "adb install selhal"; exit 1; }
 
 # 1) první spuštění bez nastavení
@@ -62,9 +79,8 @@ sleep 30; crashcheck "sken knihovny"; ui "02-po-skenu"
 # 3) Filmy → první film → Přehrát
 tap "Filmy" "02-po-skenu" && sleep 4; ui "03-filmy"
 tap "Pel" "03-filmy" || tap "Matrix" "03-filmy"; sleep 4; crashcheck "detail"; ui "04-detail"
-tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"; ui "05-prehravani"
-POS=$(adb logcat -d | grep -i -E "ExoPlayer|MediaCodec|PlaybackException|Samba" | tail -15)
-note "Log přehrávače" "$POS"
+tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"
+playcheck "05-prehravani"
 
 # 4) celá obrazovka a zpět, otočení
 tap "Celá obrazovka" "05-prehravani" && sleep 4; ui "06-cela-obrazovka"
@@ -72,6 +88,11 @@ adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazo
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
 adb shell settings put system user_rotation 0; sleep 4; crashcheck "otočení zpět"
+
+# 4b) MP4 s indexem na konci a diakritikou/čárkou/# v názvu
+adb shell input keyevent KEYCODE_BACK; sleep 2; ui "08b-zpet"
+tap "Filmy" "08b-zpet"; sleep 3; ui "08c-filmy"
+tap "Hal" "08c-filmy" && sleep 4 && ui "08d-detail-mp4" && tap "Přehrát" "08d-detail-mp4" && sleep 14 && crashcheck "přehrávání MP4" && playcheck "08e-prehravani-mp4"
 
 # 5) seriál
 adb shell input keyevent KEYCODE_BACK; sleep 2; ui "09-zpet2"

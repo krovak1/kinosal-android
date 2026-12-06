@@ -77,15 +77,18 @@ object SmbPool {
         return out
     }
 
-    fun openRead(s: SmbSource, rel: String): com.hierynomus.smbj.share.File =
-        share(s).openFile(
-            fullPath(s, rel),
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null,
-        )
+    fun openRead(s: SmbSource, rel: String): com.hierynomus.smbj.share.File {
+        val sh = share(s)
+        val path = fullPath(s, rel)
+        return try {
+            sh.openFile(path, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN, null)
+        } catch (e: com.hierynomus.mssmb2.SMBApiException) {
+            // některé NAS/Windows nepovolí GENERIC_READ – zkusit jen čtení dat a atributů
+            sh.openFile(path, EnumSet.of(AccessMask.FILE_READ_DATA, AccessMask.FILE_READ_ATTRIBUTES, AccessMask.SYNCHRONIZE),
+                null, SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null)
+        }
+    }
 
     /** Pro tlačítko „Otestovat“: vrátí názvy v kořeni zdroje. */
     fun test(s: SmbSource): List<String> {
@@ -128,15 +131,25 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
             throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
         }
         file = f
-        val size = f.fileInformation.standardInformation.endOfFile
+        // velikost: ze serveru, jinak z knihovny (ze seznamu složky); některé servery dotaz na atributy zamítnou
+        val size = try {
+            f.fileInformation.standardInformation.endOfFile
+        } catch (t: Throwable) {
+            store.mediaByPath(src.id, rel)?.size?.takeIf { it > 0 } ?: -1L
+        }
         pos = dataSpec.position
-        if (pos > size) throw IOException("Pozice mimo soubor")
-        end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(size, pos + dataSpec.length) else size
+        if (size >= 0 && pos > size) throw IOException("Pozice $pos je za koncem souboru ($size B)")
+        val known = size >= 0
+        end = when {
+            dataSpec.length != C.LENGTH_UNSET.toLong() -> if (known) minOf(size, pos + dataSpec.length) else pos + dataSpec.length
+            known -> size
+            else -> Long.MAX_VALUE                     // neznámá délka – číst až do konce souboru
+        }
         bufLen = 0
         bufStart = 0
         opened = true
         transferStarted(dataSpec)
-        return end - pos
+        return if (end == Long.MAX_VALUE) C.LENGTH_UNSET.toLong() else end - pos
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
