@@ -1,0 +1,108 @@
+package cz.marek.kinosal
+
+import java.text.Normalizer
+
+/** Rozpoznání filmu / epizody z cesty k souboru (obdoba guessit z desktopové verze). */
+object NameParser {
+    data class Parsed(val kind: String, val title: String, val year: Int?, val season: Int?, val episode: Int?)
+
+    private val SXE = Regex("(?i)(?<![a-z0-9])s(\\d{1,2})[ ._-]*e(\\d{1,3})")
+    private val NXN = Regex("(?<![0-9])(\\d{1,2})x(\\d{2,3})(?![0-9])")
+    private val EP_WORD = Regex("(?i)(?:^|[ ._\\-])(?:e|ep|epizoda|díl|dil|cast|část|episode)[ ._\\-]?(\\d{1,3})(?=$|[ ._\\-])")
+    private val LEADING_NUM = Regex("^(\\d{1,3})(?=[ ._\\-])")
+    private val TRAILING_NUM = Regex("(?<![0-9])(\\d{1,3})$")
+    private val SEASON_DIR = Regex("(?i)^(?:season|serie|série|series|řada|rada|sezona|sezóna|s)[ ._\\-]*(\\d{1,2})$")
+    private val YEAR = Regex("(?<![0-9x])((?:19|20)\\d{2})(?![0-9]|x\\d)")
+    private val BRACKETS = Regex("\\[[^\\]]*]")
+    private val JUNK = Regex(
+        "(?i)(?<![a-z0-9])(2160p|1080p|1080i|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|bdremux|web-?dl|webrip|web|" +
+            "hdtv|hdrip|dvdrip|dvd|x264|x265|h\\.?264|h\\.?265|hevc|avc|xvid|divx|aac|ac3|eac3|ddp?5\\.1|dd5\\.1|dts|truehd|" +
+            "atmos|hdr10\\+?|hdr|dv|dovi|remux|proper|repack|extended|unrated|limited|cz|sk|en|eng|cze|czech|slovak|dabing|" +
+            "dab|titulky|tit|subs?|multi|dual|cesky|česky)(?![a-z0-9]).*"
+    )
+
+    fun normalize(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    private fun clean(s: String): String {
+        var t = BRACKETS.replace(s, " ")
+        t = t.replace('.', ' ').replace('_', ' ')
+        t = JUNK.replace(t, "")
+        t = t.replace(Regex("\\(\\s*\\)"), " ").replace(Regex("\\s+"), " ")
+        return t.trim(' ', '-', '(', '[', ',', '–')
+    }
+
+    private fun stem(name: String): String = if ('.' in name) name.substringBeforeLast('.') else name
+
+    /** Název seriálu ze složek (přeskočí složky typu „Season 01“). */
+    private fun showFromFolders(dirs: List<String>): String {
+        for (d in dirs.reversed()) {
+            if (SEASON_DIR.matches(d.trim())) continue
+            val c = clean(YEAR.replace(d, " "))
+            if (c.isNotBlank()) return c
+        }
+        return ""
+    }
+
+    fun parse(relPath: String): Parsed {
+        val parts = relPath.split('/').filter { it.isNotEmpty() }
+        val name = parts.lastOrNull() ?: relPath
+        val dirs = parts.dropLast(1)
+        val st = stem(name)
+
+        // 1) S01E02
+        SXE.find(st)?.let { m ->
+            val title = clean(st.substring(0, m.range.first)).ifBlank { showFromFolders(dirs) }
+            return Parsed("episode", title.ifBlank { st }, null, m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        }
+        // 2) 1x02
+        NXN.find(st)?.let { m ->
+            val title = clean(st.substring(0, m.range.first)).ifBlank { showFromFolders(dirs) }
+            return Parsed("episode", title.ifBlank { st }, null, m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        }
+        // 3) složka „Season 01“ + číslo dílu v názvu
+        val seasonDirIdx = dirs.indexOfLast { SEASON_DIR.matches(it.trim()) }
+        if (seasonDirIdx >= 0) {
+            val season = SEASON_DIR.find(dirs[seasonDirIdx].trim())!!.groupValues[1].toInt()
+            val ep = EP_WORD.find(st)?.groupValues?.get(1)?.toInt()
+                ?: LEADING_NUM.find(st)?.groupValues?.get(1)?.toInt()
+                ?: TRAILING_NUM.find(clean(st))?.groupValues?.get(1)?.toInt()
+            val title = showFromFolders(dirs.subList(0, seasonDirIdx)).ifBlank { clean(st) }
+            return Parsed("episode", title, null, season, ep)
+        }
+        // 4) „Díl 3“ / „E03“ bez řady → 1. řada
+        EP_WORD.find(st)?.let { m ->
+            val before = clean(st.substring(0, m.range.first))
+            val title = before.ifBlank { showFromFolders(dirs) }
+            if (title.isNotBlank()) return Parsed("episode", title, null, 1, m.groupValues[1].toInt())
+        }
+
+        // 5) „Název 03“ ve složce stejného jména → díl 1. řady
+        val parentName = dirs.lastOrNull().orEmpty()
+        TRAILING_NUM.find(clean(st))?.let { m ->
+            val n = m.groupValues[1].toInt()
+            val before = clean(clean(st).substring(0, m.range.first))
+            if (n in 1..199 && before.isNotBlank() && parentName.isNotBlank() &&
+                NameParser.normalize(before) == NameParser.normalize(clean(YEAR.replace(parentName, " ")))
+            ) return Parsed("episode", clean(parentName), null, 1, n)
+        }
+
+        // 6) film
+        val years = YEAR.findAll(st).toList().filter { it.range.first > 0 }
+        val y = years.lastOrNull()
+        var year = y?.groupValues?.get(1)?.toInt()
+        var title = clean(if (y != null) st.substring(0, y.range.first) else st)
+        val parent = dirs.lastOrNull().orEmpty()
+        val generic = title.length < 2 || normalize(title) in setOf("movie", "film", "video", "main", "feature")
+        if (generic || (year == null && YEAR.containsMatchIn(parent))) {
+            val py = YEAR.findAll(parent).toList().filter { it.range.first > 0 }.lastOrNull()
+            val pt = clean(if (py != null) parent.substring(0, py.range.first) else parent)
+            if (pt.isNotBlank() && (generic || normalize(pt).startsWith(normalize(title).take(4)))) {
+                title = pt
+                if (year == null) year = py?.groupValues?.get(1)?.toInt()
+            }
+        }
+        return Parsed("movie", title.ifBlank { st }, year, null, null)
+    }
+}

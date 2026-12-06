@@ -1,0 +1,484 @@
+package cz.marek.kinosal
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SortByAlpha
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+
+@Composable
+fun isWide(): Boolean {
+    val c = LocalConfiguration.current
+    return c.screenWidthDp >= 720 || c.screenWidthDp > c.screenHeightDp
+}
+
+@Composable
+fun App(vm: AppVM) {
+    var showSettings by remember { mutableStateOf(false) }
+    var showFilter by remember { mutableStateOf(false) }
+    var addSource by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = vm.playerMode == "full" || vm.stack.isNotEmpty()) { vm.back() }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize()) {
+            if (!vm.inPip) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    val top = vm.stack.lastOrNull()
+                    if (isWide()) {
+                        Row(Modifier.fillMaxSize()) {
+                            MainPane(vm, Modifier.width(420.dp).fillMaxHeight(),
+                                onSettings = { showSettings = true }, onFilter = { showFilter = true },
+                                onAddSource = { addSource = true })
+                            VerticalDivider(color = Surface2)
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                if (top == null) WidePlaceholder() else ScreenContent(vm, top)
+                            }
+                        }
+                    } else {
+                        if (top == null) {
+                            MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
+                                onFilter = { showFilter = true }, onAddSource = { addSource = true })
+                        } else {
+                            ScreenContent(vm, top)
+                        }
+                    }
+                }
+            }
+            // přehrávač je vrstva nad obsahem: velký / mini v rohu / PiP
+            if (vm.playerMode != "hidden" || vm.inPip) PlayerHost(vm)
+
+            val msg = vm.message
+            if (msg != null && !vm.inPip) {
+                LaunchedEffect(msg) {
+                    delay(5000)
+                    if (vm.message == msg) vm.message = null
+                }
+                Snackbar(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).safeDrawingPadding(),
+                    action = { TextButton(onClick = { vm.message = null }) { Text("OK") } },
+                ) { Text(msg) }
+            }
+        }
+    }
+
+    if (showSettings) SettingsSheet(vm, onDismiss = { showSettings = false })
+    if (showFilter) FilterSheet(vm, onDismiss = { showFilter = false })
+    if (addSource) SourceDialog(vm, null, onDismiss = { addSource = false })
+    ItemMenuHost(vm)
+}
+
+@Composable
+private fun WidePlaceholder() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.Movie, null, tint = Dim, modifier = Modifier.size(64.dp))
+            Spacer(Modifier.height(8.dp))
+            Text("Vyberte film nebo seriál", color = Dim)
+        }
+    }
+}
+
+@Composable
+fun ScreenContent(vm: AppVM, s: Screen) {
+    when (s) {
+        is Screen.Movie -> MovieDetail(vm, s.mediaId)
+        is Screen.Series -> SeriesDetail(vm, s.showKey)
+        is Screen.Person -> PersonScreen(vm, s)
+    }
+}
+
+// ======================================================================= hlavní panel (jako ChannelPane v TV Watch)
+@Composable
+fun MainPane(
+    vm: AppVM,
+    modifier: Modifier,
+    onSettings: () -> Unit,
+    onFilter: () -> Unit,
+    onAddSource: () -> Unit,
+) {
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = vm.query,
+                onValueChange = { vm.query = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                placeholder = { Text("Hledat film nebo seriál…") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    if (vm.query.isNotEmpty()) IconButton(onClick = { vm.query = "" }) { Icon(Icons.Default.Close, "Smazat") }
+                },
+            )
+            val active = (if (vm.filterState > 0) 1 else 0) + (if (vm.filterGenre != null) 1 else 0)
+            IconButton(onClick = onFilter) {
+                BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
+                    Icon(Icons.Default.FilterList, "Řazení a filtry", tint = if (active > 0) Accent else Dim)
+                }
+            }
+            IconButton(onClick = { if (vm.scanning) vm.cancelScan() else vm.scan() }) {
+                if (vm.scanning) Icon(Icons.Default.Stop, "Zastavit", tint = Accent)
+                else Icon(Icons.Default.Refresh, "Aktualizovat knihovnu", tint = Dim)
+            }
+            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Nastavení", tint = Dim) }
+        }
+        TabRow(selectedTabIndex = vm.tab, containerColor = Color.Transparent) {
+            listOf("Domů", "Filmy", "Seriály").forEachIndexed { i, t ->
+                Tab(selected = vm.tab == i, onClick = { vm.tab = i }, text = { Text(t) })
+            }
+        }
+        if (vm.scanning) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (vm.scanStatus.isNotBlank()) {
+            Text(vm.scanStatus, fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        }
+        val v = vm.version   // čtení = přepočet při změně knihovny
+        Box(Modifier.weight(1f)) {
+            when {
+                vm.query.isNotBlank() -> {
+                    val items = remember(v, vm.query) {
+                        Library.filter(vm.lib.movies() + vm.lib.shows(), 0, null, vm.query)
+                    }
+                    PosterGrid(vm, items, empty = "Nic nenalezeno.")
+                }
+                vm.tab == 0 -> HomeTab(vm, onAddSource = onAddSource, onSettings = onSettings)
+                else -> {
+                    val shows = vm.tab == 2
+                    val sortIdx = if (shows) vm.sortShows else vm.sortMovies
+                    val items = remember(v, vm.tab, sortIdx, vm.filterState, vm.filterGenre) {
+                        val all = if (shows) vm.lib.shows() else vm.lib.movies()
+                        val (_, key, desc) = Library.SORTS[sortIdx.coerceIn(0, Library.SORTS.size - 1)]
+                        Library.sort(Library.filter(all, vm.filterState, vm.filterGenre, ""), key, desc)
+                    }
+                    Column {
+                        val g = vm.filterGenre
+                        if (g != null) {
+                            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Žánr: $g", color = Accent, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { vm.filterGenre = null }) { Text("Zrušit") }
+                            }
+                        }
+                        PosterGrid(vm, items, empty = if (vm.store.sources().isEmpty()) "Přidejte Samba zdroj v Nastavení." else "Zatím tu nic není.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ======================================================================= Domů
+@Composable
+fun HomeTab(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
+    val v = vm.version
+    val cont = remember(v) { vm.lib.continueWatching() }
+    val next = remember(v) { vm.lib.nextUp() }
+    val movies = remember(v) { vm.lib.movies().sortedByDescending { it.added }.take(30) }
+    val shows = remember(v) { vm.lib.shows().sortedByDescending { it.added }.take(30) }
+    val unmatched = remember(v) { vm.lib.unmatched() }
+    if (movies.isEmpty() && shows.isEmpty()) {
+        Welcome(vm, onAddSource, onSettings)
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+        if (cont.isNotEmpty()) item { Shelf(vm, "Pokračovat ve sledování", cont, play = true) }
+        if (next.isNotEmpty()) item { Shelf(vm, "Další díly", next, play = true) }
+        if (movies.isNotEmpty()) item { Shelf(vm, "Nově přidané filmy", movies) }
+        if (shows.isNotEmpty()) item { Shelf(vm, "Nově přidané seriály", shows) }
+        if (unmatched.isNotEmpty()) item { Shelf(vm, "Nerozpoznané", unmatched) }
+    }
+}
+
+@Composable
+private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
+    var addFrom by remember { mutableStateOf<FoundServer?>(null) }
+    val noSources = vm.store.sources().isEmpty()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text("Vítejte v Kinosálu", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        if (vm.store.sources().isEmpty()) {
+            Text("1. Přidejte sdílenou složku na Samba serveru (NAS, Windows sdílení…).", color = Dim)
+        }
+        if (vm.store.tmdbKey.isBlank()) {
+            Text("2. Pro plakáty, popisy a herce vložte bezplatný klíč z themoviedb.org (Nastavení → TMDB).", color = Dim)
+        }
+        if (vm.store.sources().isNotEmpty() && vm.store.tmdbKey.isNotBlank()) {
+            Text("Knihovna je zatím prázdná – aktualizujte ji tlačítkem ⟳.", color = Dim)
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAddSource) { Text("Přidat Samba zdroj") }
+            TextButton(onClick = onSettings) { Text("Nastavení") }
+        }
+        // automaticky nalezené servery jako karty „Přidat“
+        if (noSources) DiscoveredCards(vm) { addFrom = it }
+    }
+    addFrom?.let { srv ->
+        NetworkSheet(vm, startWith = srv, onDismiss = { addFrom = null }) { picked ->
+            vm.addFoundSource(picked)
+            addFrom = null
+        }
+    }
+}
+
+@Composable
+fun Shelf(vm: AppVM, title: String, items: List<PosterItem>, play: Boolean = false) {
+    Column(Modifier.padding(top = 12.dp)) {
+        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.key }) { it ->
+                PosterCard(it, Modifier.width(116.dp), onClick = { if (play) vm.play(it.mediaId ?: return@PosterCard, it.position) else openItem(vm, it) },
+                    onLong = { vm.contextItem = it })
+            }
+        }
+    }
+}
+
+fun openItem(vm: AppVM, it: PosterItem) {
+    when (it.type) {
+        "movie" -> it.mediaId?.let { id -> vm.open(Screen.Movie(id)) }
+        "show" -> it.showKey?.let { k -> vm.open(Screen.Series(k)) }
+        "resume" -> it.mediaId?.let { id -> vm.play(id, it.position) }
+    }
+}
+
+// ======================================================================= mřížka plakátů
+@Composable
+fun PosterGrid(vm: AppVM, items: List<PosterItem>, empty: String) {
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Text(empty, color = Dim, textAlign = TextAlign.Center) }
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(112.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        posterItems(vm, items)
+    }
+}
+
+fun LazyGridScope.posterItems(vm: AppVM, items: List<PosterItem>) {
+    items(items, key = { it.key }) { it ->
+        PosterCard(it, Modifier.fillMaxWidth(), onClick = { openItem(vm, it) }, onLong = { vm.contextItem = it })
+    }
+}
+
+fun LazyGridScope.header(content: @Composable () -> Unit) {
+    item(span = { GridItemSpan(maxLineSpan) }) { content() }
+}
+
+@Composable
+fun PosterCard(item: PosterItem, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit = {}) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Column(modifier.combinedClickable(interactionSource = src, indication = null, onClick = onClick, onLongClick = onLong)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Surface2)
+                .then(if (focused) Modifier.border(BorderStroke(3.dp, Accent), RoundedCornerShape(8.dp)) else Modifier),
+        ) {
+            if (item.image != null) {
+                AsyncImage(model = Tmdb.img(item.image, "w342"), contentDescription = item.title,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Text(item.title, color = Dim, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp))
+            }
+            if (item.progress > 0f && item.progress < 1f) {
+                Box(Modifier.align(Alignment.BottomCenter).padding(8.dp).fillMaxWidth().height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)).background(Color(0xAA000000))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Accent))
+                }
+            }
+            if (item.watched) {
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Accent),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, "Zhlédnuto", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
+            if (item.badge.isNotEmpty()) {
+                Text(item.badge, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp))
+            }
+        }
+        Text(item.title, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp))
+        if (item.subtitle.isNotBlank()) {
+            Text(item.subtitle, fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ======================================================================= menu po dlouhém stisku (jako v TV Watch)
+@Composable
+fun ItemMenuHost(vm: AppVM) {
+    val it = vm.contextItem ?: return
+    var fix by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
+    val ids = remember(it) {
+        when {
+            it.type == "show" && it.showKey != null -> vm.idsForShow(it.showKey)
+            it.mediaId != null && it.type == "movie" -> vm.idsForMovie(it.mediaId)
+            it.mediaId != null -> listOf(it.mediaId)
+            else -> emptyList()
+        }
+    }
+    if (fix) {
+        FixMatchDialog(vm, it.title, it.year.takeIf { y -> y > 0 }, if (it.type == "show") "tv" else "movie",
+            onDismiss = { fix = false; vm.contextItem = null }) { kind, id, title ->
+            vm.applyMatch(ids, kind, id, title, fromScreen = false)
+            fix = false
+            vm.contextItem = null
+        }
+        return
+    }
+    if (edit) {
+        val target = if (it.type == "show") EditTarget.ShowT(it.showKey!!) else EditTarget.MovieT(it.mediaId!!)
+        EditMetaDialog(vm, target, onDismiss = { edit = false; vm.contextItem = null })
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { vm.contextItem = null },
+        title = { Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                if (it.mediaId != null && it.type != "show") {
+                    MenuRow("▶  Přehrát") { vm.contextItem = null; vm.play(it.mediaId, it.position.takeIf { p -> p > 0 }) }
+                }
+                if (it.type == "movie" || it.type == "show") {
+                    MenuRow("Zobrazit detail") { vm.contextItem = null; openItem(vm, it) }
+                }
+                MenuRow("✓  Označit jako zhlédnuté") { vm.setWatched(ids, true); vm.contextItem = null }
+                MenuRow("○  Označit jako nezhlédnuté") { vm.setWatched(ids, false); vm.contextItem = null }
+                if (it.type == "movie" || it.type == "show") {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    MenuRow("✎  Upravit metadata…") { edit = true }
+                    MenuRow("Opravit shodu…") { fix = true }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.contextItem = null }) { Text("Zavřít") } },
+    )
+}
+
+@Composable
+fun MenuRow(text: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(text, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Sekce v panelech (Sect z TV Watch). */
+@Composable
+fun Sect(text: String) {
+    Text(text, color = Accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+}
+
+@Composable
+fun SmallProgress() {
+    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+}
+
+@Composable
+fun ListPoster(item: PosterItem, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp, 69.dp).clip(RoundedCornerShape(6.dp)).background(Surface2)) {
+            if (item.image != null) AsyncImage(Tmdb.img(item.image, "w92"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(item.title, fontWeight = FontWeight.Medium)
+            Text(item.subtitle, fontSize = 12.sp, color = Dim)
+        }
+    }
+}
+
+@Composable
+fun CenterText(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(text, color = Dim) }
+}
+
+@Composable
+fun SimpleList(items: List<PosterItem>, onClick: (PosterItem) -> Unit) {
+    LazyColumn { items(items, key = { it.key }) { ListPoster(it) { onClick(it) } } }
+}

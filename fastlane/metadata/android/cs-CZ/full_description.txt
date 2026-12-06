@@ -1,0 +1,14 @@
+Kinosál přehrává filmy a seriály přímo ze sdílené složky na Samba serveru (NAS, Windows sdílení) a sám z nich udělá přehlednou knihovnu.
+
+• Samba (SMB2/3) – přidání více zdrojů, test připojení, přehrávání bez kopírování
+• Automatické hledání serverů v síti (mDNS, NetBIOS, sken) – bez psaní IP adres, výběr sdílení a složky
+• Plakáty, popisy, herci, žánry, hodnocení a názvy dílů z TMDB (česky, s anglickou zálohou)
+• Domů: Pokračovat ve sledování, Další díly, Nově přidané
+• Filmy a seriály s řazením (A–Z česky, rok, hodnocení, délka, naposledy přidané/sledované) a filtry (rozkoukané, zhlédnuté, žánr)
+• Detail seriálu s řadami a díly, stránka herce se všemi jeho tituly v knihovně
+• Oprava shody a ruční úprava metadat („Najít v databázi“), u seriálu pro všechny díly najednou
+• Přehrávač Media3: přetáčení, výběr zvuku a titulků (i externích .srt/.ass), pamatuje si pozici, automaticky pustí další díl
+• Zvuk AC3 / E-AC3 / DTS přes FFmpeg dekodér
+• Mini přehrávač v rohu při procházení knihovny
+• Obraz v obraze (PiP) – automaticky při odchodu z aplikace, s tlačítky −10 s / přehrát / +30 s
+• Tmavý i světlý režim, telefon, tablet i Android TV (ovladač)

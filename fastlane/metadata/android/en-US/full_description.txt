@@ -1,0 +1,12 @@
+Kinosál plays movies and TV shows straight from a Samba (SMB) share and turns them into a browsable library.
+
+• Samba SMB2/3 sources with connection test, streaming without copying
+• Automatic network discovery of Samba servers (mDNS, NetBIOS, subnet scan), share and folder picker
+• Posters, overviews, cast, genres, ratings and episode titles from TMDB
+• Home: Continue watching, Up next, Recently added
+• Sorting and filters, season/episode view, actor pages with everything they appear in
+• Fix match and manual metadata editing ("Find in database"), series-wide
+• Media3 player with audio/subtitle selection (incl. external .srt/.ass), resume and autoplay next episode
+• AC3 / E-AC3 / DTS audio via FFmpeg decoder
+• Mini player while browsing, Picture-in-picture with −10 s / play / +30 s actions
+• Dark and light theme, phone, tablet and Android TV

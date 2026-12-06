@@ -1,0 +1,1 @@
+Automatic Samba server discovery, share and folder picker, silent fix of changed server IP.

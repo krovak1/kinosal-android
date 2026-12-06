@@ -1,0 +1,1 @@
+Automatické hledání Samba serverů v síti, výběr sdílení a složky, tichá oprava změněné IP serveru.
