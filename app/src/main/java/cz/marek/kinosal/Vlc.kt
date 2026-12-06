@@ -134,6 +134,8 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         fun onEnded()
         /** Chyba přímého otevření přes smb:// – volající zkusí [LocalStream] (pozice v ms). */
         fun onDirectFailed(posMs: Long)
+        /** Přehrávání skončilo dřív než video (výpadek spojení se tváří jako konec souboru). */
+        fun onPrematureEnd(posMs: Long)
         fun onError(msg: String)
         fun onAspect(aspect: Float)
         fun onTracks()
@@ -155,6 +157,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     var started = false            // už jednou hrálo (chyba potom = výpadek, ne nepodporované otevření)
         private set
     private var lastTime = 0L
+    private var knownLength = 0L
     private var layout: VLCVideoLayout? = null
     private var autoSubsDone = false
     private var pendingPlay = false     // přehrát až po připojení plochy pro obraz (jinak by VLC hrál bez obrazu)
@@ -162,11 +165,21 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     init {
         mp.setEventListener { ev ->
             when (ev.type) {
-                MediaPlayer.Event.Playing -> { started = true; cb.onPlaying(true); cb.onBuffering(false) }
+                MediaPlayer.Event.Playing -> { if (!started) log("hraje (přímo=$direct)"); started = true; cb.onPlaying(true); cb.onBuffering(false) }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> cb.onPlaying(false)
                 MediaPlayer.Event.Buffering -> cb.onBuffering(ev.buffering < 100f)
-                MediaPlayer.Event.EndReached -> { cb.onPlaying(false); cb.onEnded() }
+                MediaPlayer.Event.EndReached -> {
+                    cb.onPlaying(false); cb.onBuffering(false)
+                    val len = length.takeIf { it > 0 } ?: knownLength
+                    log("konec: čas=$lastTime délka=$len přímo=$direct")
+                    // skutečný konec jen blízko konce videa; jinak spadlo spojení (VLC to hlásí jako konec souboru)
+                    if (len > 0 && lastTime >= len - 15_000) cb.onEnded()
+                    else if (direct) cb.onDirectFailed(lastTime)
+                    else cb.onPrematureEnd(lastTime)
+                }
+                MediaPlayer.Event.LengthChanged -> if (ev.lengthChanged > 0) knownLength = ev.lengthChanged
                 MediaPlayer.Event.EncounteredError -> {
+                    log("chyba: čas=$lastTime přímo=$direct")
                     cb.onPlaying(false); cb.onBuffering(false)
                     if (direct) cb.onDirectFailed(lastTime)
                     else cb.onError("VLC: soubor nelze přehrát (chyba otevření nebo čtení)")
@@ -185,6 +198,8 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
             }
         }
     }
+
+    private fun log(m: String) = android.util.Log.i("KinosalVLC", m)
 
     private fun updateAspect() {
         try {
@@ -240,6 +255,8 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     fun play(s: SmbSource, rel: String, startMs: Long, subs: List<String>, viaProxy: Boolean) {
         direct = !viaProxy
         started = false
+        knownLength = 0L
+        log("přehrát ${if (direct) "přímo smb://" else "přes Kinosál"}: $rel od ${startMs / 1000} s")
         autoSubsDone = false
         lastTime = startMs
         cb.onBuffering(true)

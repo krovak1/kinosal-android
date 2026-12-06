@@ -115,6 +115,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var cancelFlag = false
     private var retriedWithoutSubs = false
     private var watchdog: Job? = null
+    private var recoveries = 0
 
     /** Celá příčina chyby (i s „Caused by“). */
     fun describeError(e: Throwable): String {
@@ -470,7 +471,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 // přímé smb:// nešlo (přihlášení, starý server, výpadek) → stejný soubor přes místní server Kinosálu
                 val m = current ?: return
                 SmbStats.lastError = "Přímé smb:// selhalo – čtu přes Kinosál"
-                play(m.id, posMs, viaProxy = true)
+                play(m.id, posMs + if (posMs > 0) 3000 else 0, viaProxy = true, recovering = true)
+            }
+            override fun onPrematureEnd(posMs: Long) {
+                val m = current ?: return
+                if (recoveries++ < 3) {
+                    SmbStats.lastError = "Spojení přerušeno – navazuji (${recoveries}×)"
+                    play(m.id, posMs + 3000, viaProxy = true, recovering = true)
+                } else {
+                    playError = "Přehrávání se přerušilo (spojení se serverem). Zkuste to znovu." +
+                        (SmbStats.lastError?.let { "\n← Samba: $it" } ?: "")
+                }
             }
             override fun onError(msg: String) {
                 val m = current
@@ -497,7 +508,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun durMs(): Long = player?.length ?: 0L
     fun seekTo(ms: Long) { player?.seekTo(ms) }
 
-    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true, viaProxy: Boolean = false) {
+    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true, viaProxy: Boolean = false, recovering: Boolean = false) {
         val m = store.media(mediaId) ?: return
         val src = store.source(m.sourceId)
         if (src == null) {
@@ -507,13 +518,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val p = ensurePlayer()
         if (current != null && current?.id != m.id) saveProgress()
         if (withSubs) retriedWithoutSubs = false
+        if (!recovering) recoveries = 0
         current = m
         playError = null
         val start = startMs ?: store.progress(m.id)?.let { if (it.inProgress) it.position else 0L } ?: 0L
         val subs = if (!withSubs) emptyList() else m.subs.filter {
             it.substringAfterLast('.').lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub")
         }
-        SmbStats.reset()
+        if (!recovering) SmbStats.reset()
         p.play(src, m.relPath, maxOf(0L, start - 3000), subs, viaProxy)
         // přímé smb:// se může „zaseknout“ (server neodpovídá na přihlášení) → po 20 s zkusit místní server
         if (!viaProxy) {
