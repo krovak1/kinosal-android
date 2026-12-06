@@ -53,6 +53,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // ViewModel vytvořit HNED – nesmí vzniknout až uvnitř snapshotFlow { } (snímek jen pro čtení):
+        // jeho init zapisuje stav (spuštění skenu) a to by shodilo aplikaci
+        // („Cannot modify a state object in a read-only snapshot“ – pád při každém startu se zdrojem)
+        vm.hashCode()
         enableEdgeToEdge()
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {

@@ -117,12 +117,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { try { store.save() } catch (_: Throwable) {} }
             }
         }
+        // automatický start až PO vytvoření ViewModelu (na hlavním vlákně, mimo jakýkoli snímek stavu)
         if (!safeMode) {
-            if (store.sources().isNotEmpty()) {
-                scan()
-                checkServerIps()
-            } else if (store.autoDiscover) {
-                discover()
+            viewModelScope.launch(guard) {
+                if (store.sources().isNotEmpty()) {
+                    scan()
+                    checkServerIps()
+                } else if (store.autoDiscover) {
+                    discover()
+                }
             }
         }
     }
