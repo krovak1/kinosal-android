@@ -134,6 +134,11 @@ echo "$T10" | grep -q "Návštěvníci" && note "Rozpoznání seriálu OK" "Náv
 tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-serial"
 home "11b-knihovna" && tap "Seriály" "11b-knihovna" && sleep 3 && ui "11b-serialy"
 tap "Návštěvníci" "11b-serialy" && sleep 4 && ui "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
+# 5b2) výpadek spojení: restart Samba serveru během přehrávání → po posunu dopředu se musí znovu připojit a hrát
+sudo systemctl restart smbd 2>/dev/null || { sudo pkill smbd; sleep 1; sudo smbd -D; }
+note "Výpadek" "Samba server restartován během přehrávání"
+sleep 3; adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD >/dev/null 2>&1
+showctl "11d2"; tap "+30 s" "11d2"; sleep 12; crashcheck "po výpadku spojení"; playcheck "11e-po-vypadku"
 
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
 showctl "11e" >/dev/null 2>&1; tap "Zavřít přehrávání" "11e" >/dev/null 2>&1; sleep 2

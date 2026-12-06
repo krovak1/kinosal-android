@@ -27,16 +27,20 @@ import java.util.concurrent.TimeUnit
 object SmbPool {
     data class Entry(val name: String, val isDir: Boolean, val size: Long, val mtime: Long)
 
-    private val client: SMBClient by lazy {
-        SMBClient(
-            SmbConfig.builder()
-                .withSecurityProvider(BCSecurityProvider())
-                .withTimeout(30, TimeUnit.SECONDS)
-                .withSoTimeout(60, TimeUnit.SECONDS)
-                .withMultiProtocolNegotiate(true)
-                .build()
-        )
-    }
+    // klienta lze zahodit a vytvořit znovu – smbj si spojení se serverem pamatuje interně, takže po výpadku
+    // (server zavřel nečinné spojení, telefon změnil síť / usnul) by connect() vracel pořád totéž mrtvé spojení
+    // → „Broken pipe“
+    private var clientRef: SMBClient? = null
+
+    private fun client(): SMBClient = clientRef ?: SMBClient(
+        SmbConfig.builder()
+            .withSecurityProvider(BCSecurityProvider())
+            .withTimeout(30, TimeUnit.SECONDS)
+            .withSoTimeout(60, TimeUnit.SECONDS)
+            .withMultiProtocolNegotiate(true)
+            .build()
+    ).also { clientRef = it }
+
     private val shares = HashMap<String, DiskShare>()
 
     private fun cacheKey(s: SmbSource) = "${s.host}|${s.share}|${s.user}|${s.password}|${s.domain}"
@@ -46,10 +50,16 @@ object SmbPool {
         val k = cacheKey(s)
         val cached = shares[k]
         if (cached != null) {
-            if (cached.isConnected) return cached
+            val alive = try {
+                cached.isConnected && cached.treeConnect.session.connection.isConnected
+            } catch (t: Throwable) {
+                false
+            }
+            if (alive) return cached
             shares.remove(k)
+            try { cached.close() } catch (_: Throwable) {}
         }
-        val conn = client.connect(s.host.trim().trim('/', '\\'))
+        val conn = client().connect(s.host.trim().trim('/', '\\'))
         val auth = if (s.user.isBlank()) AuthenticationContext.guest()
         else AuthenticationContext(s.user.trim(), s.password.toCharArray(), s.domain.trim().ifBlank { null })
         val session = conn.authenticate(auth)
@@ -60,8 +70,29 @@ object SmbPool {
 
     @Synchronized
     fun reset() {
-        shares.values.forEach { try { it.close() } catch (_: Exception) {} }
+        shares.values.forEach { try { it.close() } catch (_: Throwable) {} }
         shares.clear()
+        try { clientRef?.close() } catch (_: Throwable) {}    // zavře i všechna (mrtvá) spojení
+        clientRef = null
+    }
+
+    /** Chyba spojení (server spojení zavřel, výpadek sítě) – má smysl se znovu připojit. */
+    fun isConnectionError(t: Throwable?): Boolean {
+        var c = t
+        var depth = 0
+        while (c != null && depth < 8) {
+            val n = c.javaClass.simpleName
+            val m = c.message.orEmpty()
+            if (n == "TransportException" || c is java.net.SocketException || c is java.io.EOFException ||
+                c is java.net.SocketTimeoutException || m.contains("Broken pipe", true) ||
+                m.contains("Connection reset", true) || m.contains("Connection is closed", true) ||
+                m.contains("STATUS_NETWORK_NAME_DELETED") || m.contains("STATUS_USER_SESSION_DELETED") ||
+                m.contains("STATUS_NETWORK_SESSION_EXPIRED")
+            ) return true
+            c = c.cause
+            depth++
+        }
+        return false
     }
 
     /** Cesta uvnitř sdílení ve tvaru, který chce SMB (zpětná lomítka). */
@@ -69,7 +100,15 @@ object SmbPool {
         listOf(s.path.replace('\\', '/').trim('/'), rel.trim('/'))
             .filter { it.isNotEmpty() }.joinToString("/").replace('/', '\\')
 
-    fun list(s: SmbSource, rel: String): List<Entry> {
+    fun list(s: SmbSource, rel: String): List<Entry> = try {
+        listOnce(s, rel)
+    } catch (e: Exception) {
+        if (!isConnectionError(e)) throw e
+        reset()                                // mrtvé spojení → znovu připojit a zkusit jednou znovu
+        listOnce(s, rel)
+    }
+
+    private fun listOnce(s: SmbSource, rel: String): List<Entry> {
         val out = ArrayList<Entry>()
         for (f in share(s).list(fullPath(s, rel))) {
             val n = f.fileName
@@ -152,6 +191,9 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
     private var curStart = 0L
     private var opened = false
     private var chunk = CHUNK
+    private var src: SmbSource? = null
+    private var rel = ""
+    private var recoveries = 0
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
@@ -159,11 +201,14 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
         val u = dataSpec.uri
         val src = store.source(u.authority) ?: throw IOException("Zdroj ${u.authority} neexistuje")
         val rel = PathCodec.decode(u.encodedPath ?: "")
+        this.src = src
+        this.rel = rel
+        recoveries = 0
         val f = try {
             try {
                 SmbPool.openRead(src, rel)
             } catch (e: Exception) {
-                SmbPool.reset()               // spojení mohlo vypršet – zkusit znovu
+                SmbPool.reset()               // spojení mohlo vypršet – zahodit VŠE a připojit znovu
                 SmbPool.openRead(src, rel)
             }
         } catch (e: IOException) {
@@ -246,6 +291,11 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
             } catch (e: java.util.concurrent.ExecutionException) {
                 val t = e.cause ?: e
                 SmbStats.lastError = "${t.javaClass.simpleName}: ${t.message}"
+                // spojení spadlo uprostřed přehrávání → znovu připojit a pokračovat od stejného místa
+                if (recoveries < 3 && SmbPool.isConnectionError(t)) {
+                    reconnect()
+                    return read(buffer, offset, length)
+                }
                 throw if (t is IOException) t else IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
             } catch (e: java.util.concurrent.TimeoutException) {
                 SmbStats.lastError = "Server neodpovídá (90 s)"
@@ -266,6 +316,29 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
     }
 
     override fun getUri(): Uri? = uri
+
+    /** Nové spojení a nový otevřený soubor; čtení pokračuje od aktuální pozice. */
+    private fun reconnect() {
+        recoveries++
+        pending.forEach { (_, f) -> f.cancel(true) }
+        pending.clear()
+        cur = null
+        try { file?.close() } catch (_: Throwable) {}
+        file = null
+        val s = src ?: throw IOException("Zdroj není znám")
+        SmbPool.reset()
+        Thread.sleep(300L * recoveries)
+        file = try {
+            SmbPool.openRead(s, rel)
+        } catch (e: IOException) {
+            throw e
+        } catch (t: Throwable) {
+            throw IOException("Samba (znovu připojení): ${t.javaClass.simpleName}: ${t.message}", t)
+        }
+        SmbStats.lastError = "Spojení obnoveno (${recoveries}×)"
+        nextFetch = pos
+        fill()
+    }
 
     override fun close() {
         pending.forEach { (_, f) -> f.cancel(false) }

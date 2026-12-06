@@ -4,6 +4,13 @@
 
 
 
+
+## 1.4.1
+- Oprava „Broken pipe“ (ERROR_CODE_IO_UNSPECIFIED): když server zavře nečinné spojení nebo telefon změní
+  síť / usne, aplikace zahodí celé spojení a připojí se znovu (dřív smbj vracel pořád totéž mrtvé spojení)
+- Výpadek spojení uprostřed přehrávání: automatické znovupřipojení a pokračování od stejného místa
+- Výpis složek (sken, záložka Složky) se po výpadku také znovu připojí
+
 ## 1.4.0
 - Nová záložka **Složky**: procházení sdílených složek na Samba serverech (zdroje → složky → videa)
   s velikostí a průběhem sledování; klepnutím na video se přehraje přímo, i když ještě není v knihovně;
