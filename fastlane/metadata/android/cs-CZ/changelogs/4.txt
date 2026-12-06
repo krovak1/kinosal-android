@@ -1,1 +1,1 @@
-Přehrávač nahoře jako v TV Watch, informace pod videem. Oprava pádu při spuštění s velkou knihovnou, nouzový režim s textem chyby.
+Oprava pádu při spuštění se Samba zdrojem. Přehrávač nahoře jako v TV Watch, informace pod videem. Nouzový režim s textem chyby.

@@ -2,6 +2,9 @@
 
 
 ## 1.2.0
+- **Oprava pádu při každém spuštění, jakmile byl nastavený Samba zdroj** („Cannot modify a state object in
+  a read-only snapshot“ – ViewModel vznikal uvnitř snímku jen pro čtení a hned spouštěl sken)
+- Hlášení průběhu skenu omezené (tisíce složek už nezahltí hlavní vlákno)
 - Přehrávač nahoře přes celou šířku (jako TV Watch), pod ním detail filmu / díly seriálu / knihovna;
   na tabletu a TV vpravo nahoře nad detailem; celá obrazovka tlačítkem
 - Oprava pádu při spuštění s velkou knihovnou: knihovna se ukládá po řádcích (library.jsonl) místo
