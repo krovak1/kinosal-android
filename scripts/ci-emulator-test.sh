@@ -42,9 +42,10 @@ cat > /tmp/kinosal.xml <<XML
     <int name="min_size_mb" value="0" />
 </map>
 XML
-adb push /tmp/kinosal.xml /data/local/tmp/kinosal.xml >/dev/null
-adb shell chmod 644 /data/local/tmp/kinosal.xml
-adb shell run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/kinosal.xml shared_prefs/kinosal.xml'
+# SELinux na Androidu 14 nedovolí aplikaci číst /data/local/tmp → poslat obsah přes stdin
+adb shell "run-as $PKG mkdir -p shared_prefs"
+adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal.xml'" < /tmp/kinosal.xml
+note "Nastavení vloženo" "$(adb shell "run-as $PKG cat shared_prefs/kinosal.xml" | tr -d '\r' | head -5)"
 adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 30; crashcheck "sken knihovny"; ui "02-po-skenu"
