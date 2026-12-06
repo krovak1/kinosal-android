@@ -38,11 +38,11 @@ set VER=%VER:"=%
 if not exist dist mkdir dist
 if /i "%TYPE%"=="release" (
     call gradlew.bat --no-daemon assembleRelease || (pause & exit /b 1)
-    copy /y app\build\outputs\apk\release\app-release.apk "dist\Kinosal-%VER%.apk" >nul
+    copy /y app\build\outputs\apk\release\app-universal-release.apk "dist\Kinosal-%VER%.apk" >nul
     echo Hotovo: dist\Kinosal-%VER%.apk
 ) else (
     call gradlew.bat --no-daemon assembleDebug || (pause & exit /b 1)
-    copy /y app\build\outputs\apk\debug\app-debug.apk "dist\Kinosal-%VER%-debug.apk" >nul
+    copy /y app\build\outputs\apk\debug\app-universal-debug.apk "dist\Kinosal-%VER%-debug.apk" >nul
     echo Hotovo: dist\Kinosal-%VER%-debug.apk
 )
 echo Instalace pres USB ladeni: adb install -r dist\Kinosal-%VER%-debug.apk

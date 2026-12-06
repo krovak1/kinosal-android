@@ -45,7 +45,11 @@ jobs:
           fi
           VER=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"(.+)".*/\1/')
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/Kinosal-$VER.apk"
+          # univerzální APK + menší APK pro konkrétní procesor (arm64 = většina telefonů, armeabi-v7a = starší / TV boxy)
+          cp app/build/outputs/apk/release/app-universal-release.apk "dist/Kinosal-$VER.apk"
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/Kinosal-$VER-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "dist/Kinosal-$VER-armeabi-v7a.apk"
+          ls -la dist
           echo "VER=$VER" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
@@ -58,7 +62,7 @@ jobs:
         run: |
           TAG="${{ github.event.release.tag_name || github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Kinosál $VER (Android)" \
-            --notes "APK pro Android 8+ (telefon, tablet, Android TV). Instalace: stáhněte APK a povolte instalaci z neznámých zdrojů."
+            --notes "APK pro Android 8+ (telefon, tablet, Android TV). Kinosal-$VER-arm64-v8a.apk = většina telefonů (menší), armeabi-v7a = starší zařízení a TV boxy, Kinosal-$VER.apk = univerzální. Instalace: stáhněte APK a povolte instalaci z neznámých zdrojů."
           gh release upload "$TAG" dist/*.apk --clobber
 
   emulator:

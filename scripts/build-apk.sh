@@ -42,11 +42,11 @@ echo "sdk.dir=$SDK" > local.properties
 chmod +x gradlew
 if [ "$TYPE" = "release" ]; then
     ./gradlew --no-daemon assembleRelease
-    SRC=app/build/outputs/apk/release/app-release.apk
+    SRC=app/build/outputs/apk/release/app-universal-release.apk
     OUT="dist/Kinosal-$VER.apk"
 else
     ./gradlew --no-daemon assembleDebug
-    SRC=app/build/outputs/apk/debug/app-debug.apk
+    SRC=app/build/outputs/apk/debug/app-universal-debug.apk
     OUT="dist/Kinosal-$VER-debug.apk"
 fi
 mkdir -p dist

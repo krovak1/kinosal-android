@@ -3,7 +3,7 @@
 # Filmy → detail → Přehrát, otočení, restart. Pády a obsah obrazovky jdou do poznámek běhu.
 set -u
 PKG=cz.marek.kinosal
-APK=app/build/outputs/apk/debug/app-debug.apk
+APK=app/build/outputs/apk/debug/app-x86_64-debug.apk
 mkdir -p shots
 note() { echo "::notice title=$1::$(echo "$2" | tr '\n' ' ' | cut -c1-900)"; echo "### $1" >> "$GITHUB_STEP_SUMMARY"; echo "$2" >> "$GITHUB_STEP_SUMMARY"; }
 fail() { echo "::error title=$1::$(echo "$2" | tr '\n' ' ' | cut -c1-900)"; echo "### ❌ $1" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"; echo "$2" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"; FAILED=1; }

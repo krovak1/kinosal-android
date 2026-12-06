@@ -14,8 +14,16 @@ android {
         targetSdk = 35
         versionCode = 9
         versionName = "1.5.0"
-        // VLC má nativní knihovny pro každý procesor – x86 (32bit) vynechat, ať APK není zbytečně velké
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+
+    // VLC má nativní knihovny pro každý procesor → menší APK pro konkrétní procesor + univerzální pro jistotu
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     buildTypes {

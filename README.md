@@ -3,7 +3,7 @@
 Přehrávač filmů a seriálů ze **Samba serveru** ve stylu **Infuse** – Android verze desktopového
 [Kinosálu](https://github.com/krovak1/kinosal). Design vychází z [TV Watch](https://github.com/krovak1/tvwatch-android).
 
-**Kotlin + Jetpack Compose + Media3 (ExoPlayer) + smbj + TMDB** · Android 8+ (telefon, tablet, Android TV)
+**Kotlin + Jetpack Compose + VLC (LibVLC) + smbj + TMDB** · Android 8+ (telefon, tablet, Android TV)
 
 ## Funkce
 - **Samba zdroje** (SMB2/3): přidat / upravit / odebrat / otestovat, lze vložit `smb://server/sdileni/slozka`

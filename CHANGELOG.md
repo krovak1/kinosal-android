@@ -5,6 +5,7 @@
   starší kodeky), stylované titulky ASS/SSA, české titulky ve Windows-1250
 - Video se otevírá přímo přes smb:// (vlastní Samba klient VLC); když to nejde (přihlášení, starší server,
   výpadek), přehraje se automaticky přes vnitřní server Kinosálu se znovupřipojením
+- APK i pro konkrétní procesor: arm64-v8a (většina telefonů, menší) a armeabi-v7a (starší zařízení, TV boxy)
 
 
 
