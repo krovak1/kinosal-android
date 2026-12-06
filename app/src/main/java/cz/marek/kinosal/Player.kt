@@ -2,7 +2,6 @@ package cz.marek.kinosal
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -75,20 +74,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.C
-import androidx.media3.common.Format
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
-import java.util.Locale
+import org.videolan.libvlc.util.VLCVideoLayout
 
 /**
  * Přehrávač. [full] = celá obrazovka (nebo PiP); jinak je to pás nahoře přes celou šířku (16:9)
  * a pod ním aplikace pokračuje s informacemi – stejně jako v TV Watch.
  */
-@OptIn(UnstableApi::class)
 @Composable
 fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
     val p = vm.player
@@ -109,8 +101,8 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(p) {
         while (true) {
             if (p != null) {
-                pos = p.currentPosition
-                dur = maxOf(0L, p.duration.takeIf { it != C.TIME_UNSET } ?: 0L)
+                pos = p.time
+                dur = p.length
             }
             delay(500)
         }
@@ -148,17 +140,15 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
     ) {
         AndroidView(
             factory = { c ->
-                PlayerView(c).apply {
+                VLCVideoLayout(c).apply {
                     (c as? MainActivity)?.playerView = this      // pro sourceRectHint u PiP
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     keepScreenOn = true
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    setBackgroundColor(android.graphics.Color.BLACK)
                 }
             },
-            update = { if (it.player !== p) it.player = p },
+            update = { v -> p?.attach(v) },
             onRelease = { v ->
-                v.player = null
+                p?.detach(v)
                 (v.context as? MainActivity)?.let { a -> if (a.playerView === v) a.playerView = null }
             },
             modifier = Modifier.fillMaxSize(),
@@ -179,15 +169,13 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
             if (tick >= 3 && !vm.inPip) {
                 val mb = SmbStats.bytes / 1_048_576.0
                 val rate = SmbStats.rate / 1_048_576.0
-                val vf = p?.videoFormat
-                val af = p?.audioFormat
+                val direct = p?.direct == true
+                val vinfo = p?.videoInfo
                 val info = buildList {
-                    add("Načítám… %.1f MB · %.1f MB/s".format(mb, rate))
-                    if (vf != null) add("Video: ${vf.sampleMimeType?.substringAfter('/')} ${vf.width}×${vf.height}" +
-                        (if (vf.bitrate > 0) " · ${vf.bitrate / 1_000_000} Mb/s" else ""))
-                    if (af != null) add("Zvuk: ${af.sampleMimeType?.substringAfter('/')} ${af.channelCount} kan.")
+                    add(if (direct) "Načítám (VLC, přímo smb://)…" else "Načítám (VLC přes Kinosál)… %.1f MB · %.1f MB/s".format(mb, rate))
+                    if (!vinfo.isNullOrBlank()) add("Video: $vinfo")
                     SmbStats.lastError?.let { add("Samba: $it") }
-                    if (vf == null && tick > 10) add("Formát videa zatím neznámý – soubor se otevírá")
+                    if (vinfo.isNullOrBlank() && tick > 10) add("Formát videa zatím neznámý – soubor se otevírá")
                 }
                 Text(info.joinToString("\n"), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp)
@@ -253,7 +241,7 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
                         value = drag ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
                         onValueChange = { drag = it; touched = System.currentTimeMillis() },
                         onValueChangeFinished = {
-                            drag?.let { f -> if (dur > 0) p?.seekTo((f * dur).toLong()) }
+                            drag?.let { f -> if (dur > 0) vm.seekTo((f * dur).toLong()) }
                             drag = null
                         },
                         colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AccentDark,
@@ -330,64 +318,33 @@ fun ApplyFullscreen() {
 }
 
 // ======================================================================= zvuk a titulky (jako TracksDialog v TV Watch)
-private fun trackLabel(f: Format, idx: Int): String {
-    val parts = ArrayList<String>()
-    val lang = f.language
-    if (!lang.isNullOrBlank() && lang != "und") {
-        val name = Locale(lang).getDisplayLanguage(Locale("cs", "CZ"))
-        parts += if (name.isNotBlank() && name != lang) name.replaceFirstChar { it.uppercase() } else lang.uppercase()
-    }
-    if (!f.label.isNullOrBlank()) parts += f.label!!
-    if (f.channelCount > 0) parts += when (f.channelCount) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${f.channelCount}ch" }
-    f.sampleMimeType?.substringAfter('/')?.let { if (it.isNotBlank()) parts += it.uppercase() }
-    return parts.joinToString(" · ").ifEmpty { "Stopa ${idx + 1}" }
-}
-
-@OptIn(UnstableApi::class)
 @Composable
 fun TracksDialog(vm: AppVM, onDismiss: () -> Unit) {
     val p = vm.player ?: return
     @Suppress("UNUSED_VARIABLE") val tv = vm.tracksVersion
-    val groups = p.currentTracks.groups
-    val textOff = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes
+    val audio = remember(tv) { p.audioTracks() }
+    val spu = remember(tv) { p.spuTracks() }
+    val curA = p.audioTrack
+    val curS = p.spuTrack
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Zvuk a titulky") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Sect("Zvuk")
-                var n = 0
-                groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g ->
-                    for (i in 0 until g.length) {
-                        if (!g.isTrackSupported(i)) continue
-                        val sel = g.isTrackSelected(i)
-                        val label = trackLabel(g.getTrackFormat(i), n++)
-                        TextButton(onClick = {
-                            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-                            onDismiss()
-                        }, modifier = Modifier.fillMaxWidth()) { Text((if (sel) "● " else "○ ") + label, modifier = Modifier.fillMaxWidth()) }
+                audio.forEach { t ->
+                    TextButton(onClick = { p.setAudio(t.id); vm.bumpTracks(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (t.id == curA) "● " else "○ ") + t.name, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (n == 0) Text("Žádná podporovaná zvuková stopa", color = Dim)
+                if (audio.isEmpty()) Text("Žádná zvuková stopa", color = Dim)
                 Sect("Titulky")
-                TextButton(onClick = {
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                    onDismiss()
-                }, modifier = Modifier.fillMaxWidth()) { Text((if (textOff) "● " else "○ ") + "Vypnuto", modifier = Modifier.fillMaxWidth()) }
-                var t = 0
-                groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
-                    for (i in 0 until g.length) {
-                        if (!g.isTrackSupported(i)) continue
-                        val sel = !textOff && g.isTrackSelected(i)
-                        val label = trackLabel(g.getTrackFormat(i), t++)
-                        TextButton(onClick = {
-                            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-                            onDismiss()
-                        }, modifier = Modifier.fillMaxWidth()) { Text((if (sel) "● " else "○ ") + label, modifier = Modifier.fillMaxWidth()) }
+                TextButton(onClick = { p.setSpu(-1); vm.bumpTracks(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                    Text((if (curS < 0) "● " else "○ ") + "Vypnuto", modifier = Modifier.fillMaxWidth())
+                }
+                spu.forEach { t ->
+                    TextButton(onClick = { p.setSpu(t.id); vm.bumpTracks(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (t.id == curS) "● " else "○ ") + t.name, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }

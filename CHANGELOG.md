@@ -1,5 +1,11 @@
 # Změny
 
+## 1.5.0
+- **Nový přehrávač: jádro VLC** (místo ExoPlayeru) – přehraje téměř všechny formáty (DTS, TrueHD, AVI,
+  starší kodeky), stylované titulky ASS/SSA, české titulky ve Windows-1250
+- Video se otevírá přímo přes smb:// (vlastní Samba klient VLC); když to nejde (přihlášení, starší server,
+  výpadek), přehraje se automaticky přes vnitřní server Kinosálu se znovupřipojením
+
 
 
 

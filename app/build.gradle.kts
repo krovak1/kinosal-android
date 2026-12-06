@@ -12,8 +12,10 @@ android {
         applicationId = "cz.marek.kinosal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4.1"
+        versionCode = 9
+        versionName = "1.5.0"
+        // VLC má nativní knihovny pro každý procesor – x86 (32bit) vynechat, ať APK není zbytečně velké
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     buildTypes {
@@ -41,6 +43,10 @@ android {
         buildConfig = true
     }
     packaging {
+        jniLibs {
+            pickFirsts += setOf("**/libc++_shared.so")
+            useLegacyPackaging = true          // nativní knihovny VLC rozbalit (spolehlivější načtení)
+        }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
             pickFirsts += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/LICENSE*", "META-INF/NOTICE*")
@@ -64,10 +70,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    implementation("androidx.media3:media3-exoplayer:1.5.0")
-    implementation("androidx.media3:media3-ui:1.5.0")
-    // Dekodér zvuku AC3 / E-AC3 / DTS / TrueHD (FFmpeg). Kdyby nešel stáhnout, řádek smažte.
-    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
+    // Přehrávač: jádro VLC (LibVLC) – přehraje téměř vše (DTS, TrueHD, AVI…, titulky ASS) a čte přímo smb://
+    implementation("org.videolan.android:libvlc-all:3.6.5")
+    // jen čtení dat ze Samby (SmbDataSource pro místní server LocalStream)
+    implementation("androidx.media3:media3-datasource:1.5.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

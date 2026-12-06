@@ -43,7 +43,7 @@ def main():
         # střed plochy videa (PlayerView / SurfaceView) – funguje na výšku i naležato
         for n in ns:
             c = n.get("class") or ""
-            if "SurfaceView" in c or "PlayerView" in c or "TextureView" in c:
+            if "SurfaceView" in c or "PlayerView" in c or "TextureView" in c or "VLCVideoLayout" in c:
                 m = re.findall(r"\d+", n.get("bounds") or "")
                 if len(m) == 4:
                     x1, y1, x2, y2 = map(int, m)

@@ -9,19 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +66,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private val bg: CoroutineScope get() = CoroutineScope(viewModelScope.coroutineContext + guard)
 
     // přehrávač
-    var player by mutableStateOf<ExoPlayer?>(null)
+    /** Přehrávač (jádro VLC); vytvoří se při prvním přehrání. */
+    var player by mutableStateOf<VlcEngine?>(null)
         private set
     /** top = video nahoře, pod ním informace (jako TV Watch) · full = celá obrazovka · hidden */
     var playerMode by mutableStateOf("hidden")
@@ -124,13 +113,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     private var scanJob: Job? = null
     private var cancelFlag = false
-    private var autoSubsChecked = false
     private var retriedWithoutSubs = false
+    private var watchdog: Job? = null
 
-    /** Celá příčina chyby (Media3 hlásí jen „Source error“, skutečný důvod je v cause). */
+    /** Celá příčina chyby (i s „Caused by“). */
     fun describeError(e: Throwable): String {
         val parts = mutableListOf<String>()
-        if (e is PlaybackException) parts += e.errorCodeName
         var c: Throwable? = e
         var depth = 0
         while (c != null && depth < 6) {
@@ -471,99 +459,45 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         store.putInt("filter_state", idx)
     }
 
-    // ============================================================ přehrávač
-    private fun ensurePlayer(): ExoPlayer {
-        val existing = player
-        if (existing != null) return existing
-        val ctx = getApplication<Application>()
-        val renderers = DefaultRenderersFactory(ctx)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(ctx, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(store)))
-            // start po 1,5 s v zásobě (4K přes Wi-Fi), pak držet až 2 min dopředu; čas má přednost před velikostí
-            .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20_000, 120_000, 1_500, 3_000)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build())
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
-                true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(30_000)
-            .build()
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguages("cs", "cze", "ces", "sk", "en")
-            .setPreferredTextLanguages("cs", "cze", "ces", "sk")
-            .build()
-        p.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
+    // ============================================================ přehrávač (VLC)
+    private fun ensurePlayer(): VlcEngine {
+        player?.let { return it }
+        val p = VlcEngine(getApplication(), store, object : VlcEngine.Callbacks {
+            override fun onPlaying(playing: Boolean) { this@AppVM.playing = playing }
+            override fun onBuffering(buffering: Boolean) { this@AppVM.buffering = buffering }
+            override fun onEnded() { this@AppVM.onEnded() }
+            override fun onDirectFailed(posMs: Long) {
+                // přímé smb:// nešlo (přihlášení, starý server, výpadek) → stejný soubor přes místní server Kinosálu
+                val m = current ?: return
+                SmbStats.lastError = "Přímé smb:// selhalo – čtu přes Kinosál"
+                play(m.id, posMs, viaProxy = true)
             }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                buffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_ENDED) onEnded()
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                // externí titulky se nepodařilo načíst → pustit video znovu bez nich
+            override fun onError(msg: String) {
                 val m = current
                 if (m != null && m.subs.isNotEmpty() && !retriedWithoutSubs) {
                     retriedWithoutSubs = true
-                    val pos = player?.currentPosition ?: 0L
                     message = "Titulky se nepodařilo načíst – přehrávám bez nich."
-                    play(m.id, pos, withSubs = false)
+                    play(m.id, player?.time ?: 0L, withSubs = false, viaProxy = true)
                     return
                 }
-                playError = describeError(error)
-                android.util.Log.e("Kinosal", "Chyba přehrávání: $playError", error)
+                playError = msg + (SmbStats.lastError?.let { "\n← Samba: $it" } ?: "")
+                android.util.Log.e("Kinosal", "Chyba přehrávání: $playError")
             }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    videoAspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-                }
-            }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                tracksVersion++
-                if (!autoSubsChecked && !tracks.isEmpty) {
-                    autoSubsChecked = true
-                    autoDisableSubsForCzechAudio(tracks)
-                }
-            }
+            override fun onAspect(aspect: Float) { videoAspect = aspect }
+            override fun onTracks() { tracksVersion++ }
         })
         player = p
         return p
     }
 
-    /** Při českém/slovenském zvuku titulky automaticky nezapínat. */
-    private fun autoDisableSubsForCzechAudio(tracks: Tracks) {
-        val p = player ?: return
-        for (g in tracks.groups) {
-            if (g.type != C.TRACK_TYPE_AUDIO) continue
-            for (i in 0 until g.length) {
-                if (!g.isTrackSelected(i)) continue
-                val lang = (g.getTrackFormat(i).language ?: "").lowercase()
-                if (lang.startsWith("cs") || lang.startsWith("cz") || lang.startsWith("sk") || lang == "slo") {
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                }
-            }
-        }
-    }
+    fun bumpTracks() { tracksVersion++ }
 
-    private fun subMime(path: String): String? = when (path.substringAfterLast('.').lowercase()) {
-        "srt" -> MimeTypes.APPLICATION_SUBRIP
-        "ass", "ssa" -> MimeTypes.TEXT_SSA
-        "vtt" -> MimeTypes.TEXT_VTT
-        else -> null
-    }
+    /** Čas a délka (ms) pro ovládání. */
+    fun posMs(): Long = player?.time ?: 0L
+    fun durMs(): Long = player?.length ?: 0L
+    fun seekTo(ms: Long) { player?.seekTo(ms) }
 
-    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true) {
+    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true, viaProxy: Boolean = false) {
         val m = store.media(mediaId) ?: return
         val src = store.source(m.sourceId)
         if (src == null) {
@@ -571,31 +505,30 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             return
         }
         val p = ensurePlayer()
-        if (current != null) saveProgress()
+        if (current != null && current?.id != m.id) saveProgress()
         if (withSubs) retriedWithoutSubs = false
         current = m
         playError = null
-        autoSubsChecked = false
         val start = startMs ?: store.progress(m.id)?.let { if (it.inProgress) it.position else 0L } ?: 0L
-        val subs = if (!withSubs) emptyList() else m.subs.mapNotNull { rel ->
-            val mime = subMime(rel) ?: return@mapNotNull null
-            val name = rel.substringAfterLast('/')
-            val parts = name.lowercase().split('.')
-            val lang = if (parts.size >= 3 && parts[parts.size - 2].length in 2..3) parts[parts.size - 2] else null
-            MediaItem.SubtitleConfiguration.Builder(SmbPool.uri(src.id, rel))
-                .setMimeType(mime).setLanguage(lang).setLabel(name).build()
+        val subs = if (!withSubs) emptyList() else m.subs.filter {
+            it.substringAfterLast('.').lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub")
         }
-        val item = MediaItem.Builder()
-            .setUri(SmbPool.uri(src.id, m.relPath))
-            .setMediaId(m.id.toString())
-            .setSubtitleConfigurations(subs)
-            .build()
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverrides().build()
         SmbStats.reset()
-        p.setMediaItem(item, maxOf(0L, start - 3000))
-        p.prepare()
-        p.playWhenReady = true
+        p.play(src, m.relPath, maxOf(0L, start - 3000), subs, viaProxy)
+        // přímé smb:// se může „zaseknout“ (server neodpovídá na přihlášení) → po 20 s zkusit místní server
+        if (!viaProxy) {
+            watchdog?.cancel()
+            val id = m.id
+            val st = maxOf(0L, start - 3000)
+            watchdog = viewModelScope.launch(guard) {
+                delay(20_000)
+                val e = player
+                if (current?.id == id && e != null && e.direct && !e.started && playError == null) {
+                    SmbStats.lastError = "Přímé smb:// neodpovídá – čtu přes Kinosál"
+                    play(id, st, withSubs, viaProxy = true)
+                }
+            }
+        }
         if (playerMode == "hidden") playerMode = "top"      // video nahoře, informace pod ním (jako TV Watch)
         showDetailOf(m)
     }
@@ -616,16 +549,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun saveProgress() {
         val p = player ?: return
         val m = current ?: return
-        val dur = p.duration
-        if (dur == C.TIME_UNSET || dur <= 0) return
-        val pos = p.currentPosition
+        val dur = p.length
+        if (dur <= 0) return
+        val pos = p.time
         val watched = pos >= dur * 0.92 || (dur > 600_000 && dur - pos < 120_000)
         if (watched) store.setProgress(m.id, 0, dur, true) else store.setProgress(m.id, pos, dur, null)
     }
 
     private fun onEnded() {
         val m = current ?: return
-        store.setProgress(m.id, 0, player?.duration?.takeIf { it > 0 } ?: 0, true)
+        store.setProgress(m.id, 0, player?.length?.takeIf { it > 0 } ?: 0, true)
         val next = if (store.autoplayNext) store.nextEpisode(m.id) else null
         if (next != null) play(next.id, 0) else closePlayer()
         bump()
@@ -635,8 +568,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun retry() {
         val m = current ?: return
-        val pos = player?.currentPosition ?: 0L
-        play(m.id, pos)
+        val pos = player?.time ?: 0L
+        play(m.id, pos, viaProxy = player?.direct == false)
     }
 
     fun playNext() {
@@ -647,15 +580,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() {
         val p = player ?: return
-        if (p.isPlaying) p.pause() else p.play()
+        if (p.isPlaying) p.pause() else p.resume()
     }
 
     fun seekBy(ms: Long) {
         val p = player ?: return
-        val dur = p.duration
-        val target = maxOf(0L, p.currentPosition + ms)
-        // délka ještě nemusí být známá (C.TIME_UNSET) – pak neomezovat shora, jinak by skok vedl na začátek
-        p.seekTo(if (dur != C.TIME_UNSET && dur > 0) minOf(target, dur) else target)
+        val dur = p.length
+        val target = maxOf(0L, p.time + ms)
+        p.seekTo(if (dur > 0) minOf(target, dur - 1000) else target)
     }
 
     /** Z celé obrazovky zpět: video nahoře, informace pod ním. */
@@ -677,8 +609,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun closePlayer() {
         saveProgress()
         player?.stop()
-        player?.clearMediaItems()
         current = null
+        playing = false
+        buffering = false
         playerMode = "hidden"
         bump()
     }
