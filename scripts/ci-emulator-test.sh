@@ -34,17 +34,26 @@ crashcheck() {   # $1 = krok
     if ! adb shell pidof $PKG >/dev/null; then fail "Aplikace neběží po kroku $1" "proces nenalezen"; fi
 }
 
-# ukázat ovládání přehrávače – klepnout na video jen když ovládání vidět NENÍ (klepnutí ho přepíná)
-showctl() {
-    adb shell uiautomator dump /sdcard/c.xml >/dev/null 2>&1; adb pull /sdcard/c.xml shots/_c.xml >/dev/null 2>&1
-    python3 scripts/ci_ui.py texts shots/_c.xml | grep -q "Přehrát / pauza" && return 0
-    local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1)
-    adb shell input tap $((W / 2)) $((W * 9 / 32 + 90)); sleep 0.7
+# ukázat ovládání přehrávače „čerstvě“ (ovládání se samo schová po 4 s, klepnutí na video ho přepíná):
+# když je vidět, klepnout 2× (schovat + ukázat = nový odpočet), jinak 1×; pak hned výpis bez snímku obrazovky
+ctldump() {
+    adb shell uiautomator dump /sdcard/c.xml >/dev/null 2>&1; adb pull /sdcard/c.xml "shots/$1.xml" >/dev/null 2>&1
+}
+showctl() {   # $1 = název kroku (výpis do shots/$1.xml)
+    local step="${1:-_c}" W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1)
+    local X=$((W / 2)) Y=$((W * 9 / 32 + 90))
+    ctldump "$step"
+    if python3 scripts/ci_ui.py texts "shots/$step.xml" | grep -q "Přehrát / pauza"; then
+        adb shell input tap $X $Y; sleep 0.4
+    fi
+    adb shell input tap $X $Y; sleep 0.5
+    ctldump "$step"
+    note "Obrazovka: $step" "$(python3 scripts/ci_ui.py texts "shots/$step.xml")"
 }
 
 # Ověří, že video opravdu hraje: klepnutí na video ukáže ovládání s časem (m:ss) a nesmí být „Chyba přehrávání“.
 playcheck() {
-    showctl; ui "$1"
+    showctl "$1"
     local t; t=$(python3 scripts/ci_ui.py texts "shots/$1.xml")
     if echo "$t" | grep -q "Chyba přehrávání"; then
         fail "Přehrávání selhalo ($1)" "$(echo "$t" | tr '|' '\n' | grep -A4 'Chyba přehrávání' | head -8)"
@@ -89,14 +98,14 @@ tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"
 playcheck "05-prehravani"
 
 # 4) celá obrazovka a zpět (nejdřív klepnout na video, ať je vidět ovládání), otočení
-showctl; ui "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
+showctl "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
 adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
-showctl; ui "07-zpet"
+showctl "07-zpet"
 python3 scripts/ci_ui.py texts "shots/07-zpet.xml" | grep -q "Celá obrazovka" && note "Zpět z celé obrazovky OK" "video je zase nahoře" || fail "Zpět z celé obrazovky" "po Zpět není video nahoře"
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
 adb shell settings put system user_rotation 0; sleep 4; crashcheck "otočení zpět"
-showctl; ui "08a-ovladani"; tap "Zavřít přehrávání" "08a-ovladani"; sleep 2
+showctl "08a-ovladani"; tap "Zavřít přehrávání" "08a-ovladani"; sleep 2
 
 # návrat na hlavní obrazovku knihovny (tlačítko „Aktualizovat knihovnu“ je jen tam)
 home() {
@@ -113,7 +122,7 @@ home() {
 # 4b) MP4 s indexem na konci a diakritikou/čárkou/# v názvu
 home "08b-knihovna" && tap "Filmy" "08b-knihovna"; sleep 3; ui "08c-filmy"
 tap "Hal" "08c-filmy" && sleep 4 && ui "08d-detail-mp4" && tap "Přehrát" "08d-detail-mp4" && sleep 14 && crashcheck "přehrávání MP4" && playcheck "08e-prehravani-mp4"
-showctl; ui "08f"; tap "Zavřít přehrávání" "08f"; sleep 2
+showctl "08f"; tap "Zavřít přehrávání" "08f"; sleep 2
 
 # 5) seriály: Breaking Bad + Návštěvníci (bez S01E02 v názvu) mezi seriály, velký soubor 20 Mb/s s AC3 musí hrát
 home "09-knihovna" && tap "Seriály" "09-knihovna" && sleep 4; ui "10-serialy"
