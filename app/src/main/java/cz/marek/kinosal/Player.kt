@@ -292,7 +292,11 @@ fun CtlBtn(icon: ImageVector, desc: String, onClick: () -> Unit) {
     IconButton(onClick = onClick) { Icon(icon, desc, tint = Color.White) }
 }
 
-/** Celá obrazovka: na šířku, skryté systémové lišty (vrátí se tažením). */
+/**
+ * Celá obrazovka: na šířku, skryté systémové lišty (vrátí se tažením).
+ * Po odchodu z celé obrazovky se TELEFON vrátí na výšku (jako YouTube) a automatické otáčení se znovu
+ * zapne, až ho uživatel skutečně otočí na výšku; tablety a TV zůstanou, jak jsou.
+ */
 @Composable
 fun ApplyFullscreen() {
     val act = LocalContext.current as? Activity ?: return
@@ -302,8 +306,25 @@ fun ApplyFullscreen() {
         ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctl.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             ctl.show(WindowInsetsCompat.Type.systemBars())
+            val phone = act.resources.configuration.smallestScreenWidthDp < 600
+            if (!phone) {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                // uvolnit, až bude telefon fyzicky na výšku (jinak by se hned zase otočil naležato)
+                val listener = object : android.view.OrientationEventListener(act) {
+                    override fun onOrientationChanged(deg: Int) {
+                        if (deg == ORIENTATION_UNKNOWN) return
+                        if (deg < 25 || deg > 335) {
+                            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            disable()
+                        }
+                    }
+                }
+                if (listener.canDetectOrientation()) listener.enable()
+                else act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 }
