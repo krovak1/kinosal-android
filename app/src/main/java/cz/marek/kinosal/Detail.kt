@@ -72,7 +72,8 @@ import coil.compose.AsyncImage
 @Composable
 fun DetailHero(vm: AppVM, info: Meta, fallbackTitle: String, extra: List<String>) {
     val wide = isWide()
-    Box(Modifier.fillMaxWidth().height(if (wide) 300.dp else 250.dp)) {
+    val compact = vm.playerMode == "top"          // pod videem nahoře šetřit místem
+    Box(Modifier.fillMaxWidth().height(if (compact) 180.dp else if (wide) 300.dp else 250.dp)) {
         if (info.backdropPath != null) {
             AsyncImage(Tmdb.img(info.backdropPath, "w780"), null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().alpha(0.5f))
@@ -83,7 +84,8 @@ fun DetailHero(vm: AppVM, info: Meta, fallbackTitle: String, extra: List<String>
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět")
         }
         Row(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.size(if (wide) 130.dp else 104.dp, if (wide) 195.dp else 156.dp).clip(RoundedCornerShape(10.dp)).background(Surface2)) {
+            Box(Modifier.size(if (compact) 80.dp else if (wide) 130.dp else 104.dp, if (compact) 120.dp else if (wide) 195.dp else 156.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Surface2)) {
                 if (info.posterPath != null) {
                     AsyncImage(Tmdb.img(info.posterPath, "w342"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
@@ -168,11 +170,15 @@ fun MovieDetail(vm: AppVM, mediaId: Long) {
         item {
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val pos = if (prog != null && prog.inProgress) prog.position else 0L
-                Button(onClick = { vm.play(sel, pos) }) {
-                    Icon(Icons.Default.PlayArrow, null)
-                    Text(if (pos > 0) "Pokračovat od ${fmtTime(pos)}" else "Přehrát")
+                if (vm.current?.id == sel) {
+                    Button(onClick = { vm.expand() }) { Icon(Icons.Default.PlayArrow, null); Text("Hraje – celá obrazovka") }
+                } else {
+                    Button(onClick = { vm.play(sel, pos) }) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Text(if (pos > 0) "Pokračovat od ${fmtTime(pos)}" else "Přehrát")
+                    }
+                    if (pos > 0) OutlinedButton(onClick = { vm.play(sel, 0) }) { Icon(Icons.Default.Replay, null); Text("Od začátku") }
                 }
-                if (pos > 0) OutlinedButton(onClick = { vm.play(sel, 0) }) { Icon(Icons.Default.Replay, null); Text("Od začátku") }
                 val watched = prog?.watched == true
                 OutlinedButton(onClick = { vm.setWatched(files.map { it.id }, !watched) }) {
                     Text(if (watched) "✓ Zhlédnuto" else "○ Zhlédnuto")
@@ -241,7 +247,13 @@ fun SeriesDetail(vm: AppVM, showKey: String) {
         item { DetailHero(vm, info, show.title, listOf(info.networks.take(2).joinToString(", "))) }
         item {
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (next != null) {
+                val playingHere = vm.current?.takeIf { c -> eps.any { it.id == c.id } }
+                if (playingHere != null) {
+                    Button(onClick = { vm.expand() }) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Text("Hraje ${episodeCode(playingHere)} – celá obrazovka")
+                    }
+                } else if (next != null) {
                     val p = prog[next.id]
                     val pos = if (p != null && p.inProgress) p.position else 0L
                     Button(onClick = { vm.play(next.id, pos) }) {
@@ -322,7 +334,10 @@ fun SeriesDetail(vm: AppVM, showKey: String) {
 @Composable
 fun EpisodeRow(vm: AppVM, show: Show, e: MediaFile, p: Progress?, info: Meta, onClick: () -> Unit, onLong: () -> Unit) {
     val em = vm.lib.episodeInfo(show, e)
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp)) {
+    val nowPlaying = vm.current?.id == e.id
+    Row(Modifier.fillMaxWidth()
+        .background(if (nowPlaying) Accent.copy(alpha = 0.14f) else Color.Transparent)
+        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Box(Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(8.dp)).background(Surface2)) {
             val img = em.stillPath ?: info.backdropPath
             if (img != null) AsyncImage(Tmdb.img(img, "w300"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -341,7 +356,9 @@ fun EpisodeRow(vm: AppVM, show: Show, e: MediaFile, p: Progress?, info: Meta, on
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             val num = e.episode
             val name = em.name.ifBlank { vm.lib.fileTitle(e) }
-            Text(if (num != null) "$num. $name" else name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((if (nowPlaying) "▶ " else "") + (if (num != null) "$num. $name" else name),
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (nowPlaying) Accent else MaterialTheme.colorScheme.onBackground)
             val sub = listOf(episodeCode(e), if (em.airDate.isNotBlank()) fmtDate(em.airDate) else "",
                 if (em.runtime > 0) "${em.runtime} min" else "").filter { it.isNotBlank() }.joinToString(" · ")
             Text(sub, fontSize = 12.sp, color = Dim)
