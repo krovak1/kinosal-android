@@ -21,6 +21,9 @@ class Store(context: Context) {
     private val lock = Any()
 
     private val media = LinkedHashMap<Long, MediaFile>()
+    /** index „zdroj|cesta“ → id (bez něj by sken 19 500 souborů byl kvadratický) */
+    private val pathIndex = HashMap<String, Long>()
+    private val saveLock = Any()
     private val shows = LinkedHashMap<String, Show>()
     private val progress = HashMap<Long, Progress>()
     private val overrides = HashMap<String, Override>()
@@ -106,7 +109,7 @@ class Store(context: Context) {
         prefs.edit().putString("sources", a.toString()).apply()
         synchronized(lock) {
             val gone = media.values.filter { it.sourceId == id }.map { it.id }
-            gone.forEach { media.remove(it); progress.remove(it) }
+            gone.forEach { removeMediaLocked(it) }
             cleanupShows()
             dirty = true
         }
@@ -118,22 +121,33 @@ class Store(context: Context) {
     fun mediaOf(sourceId: String): List<MediaFile> = synchronized(lock) { media.values.filter { it.sourceId == sourceId } }
 
     /** Vloží nový soubor nebo aktualizuje velikost/titulky. Vrací true, pokud je nový. */
+    private fun pk(sourceId: String, rel: String) = "$sourceId|$rel"
+
+    private fun removeMediaLocked(id: Long) {
+        media.remove(id)?.let { pathIndex.remove(pk(it.sourceId, it.relPath)) }
+        progress.remove(id)
+    }
+
     fun upsertFile(sourceId: String, rel: String, size: Long, mtime: Long, subs: List<String>): Boolean = synchronized(lock) {
-        val old = media.values.firstOrNull { it.sourceId == sourceId && it.relPath == rel }
-        dirty = true
+        val old = pathIndex[pk(sourceId, rel)]?.let { media[it] }
         if (old != null) {
-            media[old.id] = old.copy(size = size, mtime = mtime, subs = subs)
+            if (old.size != size || old.mtime != mtime || old.subs != subs) {
+                media[old.id] = old.copy(size = size, mtime = mtime, subs = subs)
+                dirty = true
+            }
             false
         } else {
             val id = nextId++
             media[id] = MediaFile(id, sourceId, rel, size, mtime, subs = subs)
+            pathIndex[pk(sourceId, rel)] = id
+            dirty = true
             true
         }
     }
 
     fun removeMissing(sourceId: String, keep: Set<String>): Int = synchronized(lock) {
         val gone = media.values.filter { it.sourceId == sourceId && it.relPath !in keep }.map { it.id }
-        gone.forEach { media.remove(it); progress.remove(it) }
+        gone.forEach { removeMediaLocked(it) }
         if (gone.isNotEmpty()) {
             cleanupShows()
             dirty = true
@@ -262,7 +276,7 @@ class Store(context: Context) {
             val f = metaFile(key)
             val tmp = File(f.path + ".tmp")
             tmp.writeText(txt)
-            tmp.renameTo(f)
+            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         } catch (_: Exception) {
         }
     }
@@ -299,7 +313,7 @@ class Store(context: Context) {
     fun personMeta(id: Int): PersonMeta? = parsed("person:$id") { PersonMeta.fromJson(it) }
 
     // ============================================================ ukládání
-    private fun load() {
+    private fun load(fromBackup: Boolean = false) {
         val f = File(dir, "library.json")
         if (!f.exists()) return
         try {
@@ -307,8 +321,9 @@ class Store(context: Context) {
             nextId = o.optLong("next", 1)
             o.optJSONArray("media")?.let { a ->
                 for (i in 0 until a.length()) {
-                    val m = MediaFile.fromJson(a.getJSONObject(i))
+                    val m = try { MediaFile.fromJson(a.getJSONObject(i)) } catch (e: Exception) { continue }
                     media[m.id] = m
+                    pathIndex[pk(m.sourceId, m.relPath)] = m.id
                     if (m.id >= nextId) nextId = m.id + 1
                 }
             }
@@ -325,11 +340,38 @@ class Store(context: Context) {
                 p.keys().forEach { k -> overrides[k] = Override.fromJson(p.getJSONObject(k)) }
             }
         } catch (e: Exception) {
-            File(dir, "library.json").copyTo(File(dir, "library.broken.json"), overwrite = true)
+            // poškozený soubor: schovat kopii a zkusit poslední úspěšně zapsanou zálohu
+            try { f.copyTo(File(dir, "library.broken.json"), overwrite = true) } catch (_: Exception) {}
+            media.clear(); pathIndex.clear(); shows.clear(); progress.clear(); overrides.clear(); nextId = 1
+            val bak = File(dir, "library.bak.json")
+            if (!fromBackup && bak.exists() && bak.length() > 0) {
+                try { bak.copyTo(f, overwrite = true); load(fromBackup = true) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Načte metadata z disku do paměti (na pozadí), aby se seznamy na hlavním vlákně nesekaly. */
+    fun warmMeta() {
+        val files = metaDir.listFiles() ?: return
+        for (file in files) {
+            if (!file.name.endsWith(".json")) continue
+            val n = file.name.removeSuffix(".json")
+            val key = when {
+                n.startsWith("movie_") -> "movie:" + n.removePrefix("movie_")
+                n.startsWith("tv_") -> "tv:" + n.removePrefix("tv_")
+                else -> continue                  // řady a osoby se načtou až při otevření
+            }
+            if (synchronized(lock) { metaCache.containsKey(key) }) continue
+            val txt = try { file.readText() } catch (e: Exception) { continue }
+            synchronized(lock) { metaCache.putIfAbsent(key, txt) }
         }
     }
 
     fun save() {
+        synchronized(saveLock) { saveLocked() }        // jen jeden zápis najednou
+    }
+
+    private fun saveLocked() {
         val txt = synchronized(lock) {
             if (!dirty) return
             val o = JSONObject()
@@ -351,7 +393,18 @@ class Store(context: Context) {
         }
         val f = File(dir, "library.json")
         val tmp = File(dir, "library.json.tmp")
-        tmp.writeText(txt)
-        tmp.renameTo(f)
+        try {
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(txt.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (f.exists() && f.length() > 0) f.copyTo(File(dir, "library.bak.json"), overwrite = true)
+            if (!tmp.renameTo(f)) {
+                tmp.copyTo(f, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            synchronized(lock) { dirty = true }      // zkusit znovu při dalším ukládání
+        }
     }
 }

@@ -1,0 +1,7 @@
+- Oprava: zavření okna PiP už nenechá zvuk hrát na pozadí (pauza + uložení pozice)
+- Oprava: přetáčení hned po spuštění videa skočilo na začátek (neznámá délka)
+- Oprava: cesty se speciálními znaky (#, %, +, ?, čárky, apostrofy, diakritika) – vlastní kódování adres
+- Rychlost: sken velkých knihoven (19 500+ souborů) už není kvadratický; seznamy se počítají na pozadí
+- Spolehlivost: knihovna se ukládá atomicky se zálohou, poškozený soubor se obnoví ze zálohy
+- Uvolnění přehrávače při zániku obrazovky, barva stavového řádku podle zvoleného motivu
+- Novinky: aktualizace knihovny tažením dolů, sekce „O aplikaci“ s upozorněním TMDB

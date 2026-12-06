@@ -81,6 +81,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.produceState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 
 @Composable
 fun isWide(): Boolean {
@@ -215,8 +219,9 @@ fun MainPane(
         Box(Modifier.weight(1f)) {
             when {
                 vm.query.isNotBlank() -> {
-                    val items = remember(v, vm.query) {
-                        Library.filter(vm.lib.movies() + vm.lib.shows(), 0, null, vm.query)
+                    val q = vm.query
+                    val items by produceState<List<PosterItem>?>(null, v, q) {
+                        value = withContext(Dispatchers.Default) { Library.filter(vm.lib.movies() + vm.lib.shows(), 0, null, q) }
                     }
                     PosterGrid(vm, items, empty = "Nic nenalezeno.")
                 }
@@ -224,10 +229,14 @@ fun MainPane(
                 else -> {
                     val shows = vm.tab == 2
                     val sortIdx = if (shows) vm.sortShows else vm.sortMovies
-                    val items = remember(v, vm.tab, sortIdx, vm.filterState, vm.filterGenre) {
-                        val all = if (shows) vm.lib.shows() else vm.lib.movies()
-                        val (_, key, desc) = Library.SORTS[sortIdx.coerceIn(0, Library.SORTS.size - 1)]
-                        Library.sort(Library.filter(all, vm.filterState, vm.filterGenre, ""), key, desc)
+                    val fState = vm.filterState
+                    val fGenre = vm.filterGenre
+                    val items by produceState<List<PosterItem>?>(null, v, vm.tab, sortIdx, fState, fGenre) {
+                        value = withContext(Dispatchers.Default) {
+                            val all = if (shows) vm.lib.shows() else vm.lib.movies()
+                            val (_, key, desc) = Library.SORTS[sortIdx.coerceIn(0, Library.SORTS.size - 1)]
+                            Library.sort(Library.filter(all, fState, fGenre, ""), key, desc)
+                        }
                     }
                     Column {
                         val g = vm.filterGenre
@@ -249,21 +258,34 @@ fun MainPane(
 @Composable
 fun HomeTab(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
     val v = vm.version
-    val cont = remember(v) { vm.lib.continueWatching() }
-    val next = remember(v) { vm.lib.nextUp() }
-    val movies = remember(v) { vm.lib.movies().sortedByDescending { it.added }.take(30) }
-    val shows = remember(v) { vm.lib.shows().sortedByDescending { it.added }.take(30) }
-    val unmatched = remember(v) { vm.lib.unmatched() }
-    if (movies.isEmpty() && shows.isEmpty()) {
+    val home by produceState<HomeData?>(null, v) {
+        value = withContext(Dispatchers.Default) {
+            HomeData(
+                cont = vm.lib.continueWatching(),
+                next = vm.lib.nextUp(),
+                movies = vm.lib.movies().sortedByDescending { it.added }.take(30),
+                shows = vm.lib.shows().sortedByDescending { it.added }.take(30),
+                unmatched = vm.lib.unmatched(),
+            )
+        }
+    }
+    val h = home
+    if (h == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    if (h.movies.isEmpty() && h.shows.isEmpty()) {
         Welcome(vm, onAddSource, onSettings)
         return
     }
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-        if (cont.isNotEmpty()) item { Shelf(vm, "Pokračovat ve sledování", cont, play = true) }
-        if (next.isNotEmpty()) item { Shelf(vm, "Další díly", next, play = true) }
-        if (movies.isNotEmpty()) item { Shelf(vm, "Nově přidané filmy", movies) }
-        if (shows.isNotEmpty()) item { Shelf(vm, "Nově přidané seriály", shows) }
-        if (unmatched.isNotEmpty()) item { Shelf(vm, "Nerozpoznané", unmatched) }
+    PullToRefreshBox(isRefreshing = vm.scanning, onRefresh = { vm.scan() }, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+            if (h.cont.isNotEmpty()) item(key = "cont") { Shelf(vm, "Pokračovat ve sledování", h.cont, play = true) }
+            if (h.next.isNotEmpty()) item(key = "next") { Shelf(vm, "Další díly", h.next, play = true) }
+            if (h.movies.isNotEmpty()) item(key = "movies") { Shelf(vm, "Nově přidané filmy", h.movies) }
+            if (h.shows.isNotEmpty()) item(key = "shows") { Shelf(vm, "Nově přidané seriály", h.shows) }
+            if (h.unmatched.isNotEmpty()) item(key = "unmatched") { Shelf(vm, "Nerozpoznané", h.unmatched) }
+        }
     }
 }
 
@@ -320,20 +342,42 @@ fun openItem(vm: AppVM, it: PosterItem) {
     }
 }
 
+data class HomeData(
+    val cont: List<PosterItem>,
+    val next: List<PosterItem>,
+    val movies: List<PosterItem>,
+    val shows: List<PosterItem>,
+    val unmatched: List<PosterItem>,
+)
+
 // ======================================================================= mřížka plakátů
 @Composable
-fun PosterGrid(vm: AppVM, items: List<PosterItem>, empty: String) {
-    if (items.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Text(empty, color = Dim, textAlign = TextAlign.Center) }
+fun PosterGrid(vm: AppVM, items: List<PosterItem>?, empty: String) {
+    if (items == null) {                     // seznam se počítá na pozadí
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(112.dp),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        posterItems(vm, items)
+    PullToRefreshBox(isRefreshing = vm.scanning, onRefresh = { vm.scan() }, modifier = Modifier.fillMaxSize()) {
+        if (items.isEmpty()) {
+            // i prázdný stav musí jít posunout, jinak by tažení dolů nefungovalo
+            LazyColumn(Modifier.fillMaxSize()) {
+                item {
+                    Box(Modifier.fillParentMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(empty, color = Dim, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            return@PullToRefreshBox
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(112.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            posterItems(vm, items)
+        }
     }
 }
 

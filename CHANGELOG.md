@@ -1,5 +1,14 @@
 # Změny
 
+## 1.1.0
+- Oprava: zavření okna PiP už nenechá zvuk hrát na pozadí (pauza + uložení pozice)
+- Oprava: přetáčení hned po spuštění videa skočilo na začátek (neznámá délka)
+- Oprava: cesty se speciálními znaky (#, %, +, ?, čárky, apostrofy, diakritika) – vlastní kódování adres
+- Rychlost: sken velkých knihoven (19 500+ souborů) už není kvadratický; seznamy se počítají na pozadí
+- Spolehlivost: knihovna se ukládá atomicky se zálohou, poškozený soubor se obnoví ze zálohy
+- Uvolnění přehrávače při zániku obrazovky, barva stavového řádku podle zvoleného motivu
+- Novinky: aktualizace knihovny tažením dolů, sekce „O aplikaci“ s upozorněním TMDB
+
 ## 1.0.1
 - Automatické hledání Samba serverů v síti: mDNS (_smb._tcp), NetBIOS (UDP 137) a sken podsítě (TCP 445)
 - Přihlášení k serveru (jméno/heslo nebo host, zapamatování), výpis sdílení, prohlížeč složek

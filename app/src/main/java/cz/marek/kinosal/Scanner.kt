@@ -122,8 +122,12 @@ class Scanner(
             if (cancelled()) return
             val cur = store.media(r.id) ?: return@forEachIndexed
             if (cur.matchState != "new") return@forEachIndexed   // mezitím ručně opraveno
-            val p = NameParser.parse(r.relPath)
-            progress("Rozpoznávám (${i + 1}/${rows.size}): ${p.title}")
+            val p = try {
+                NameParser.parse(r.relPath)
+            } catch (e: Exception) {          // nečekaný název nesmí shodit celý sken
+                NameParser.Parsed("movie", r.fileName.substringBeforeLast('.'), null, null, null)
+            }
+            if (i % 5 == 0 || i == rows.size - 1) progress("Rozpoznávám (${i + 1}/${rows.size}): ${p.title}")
             var tmdbId: Int? = null
             var state = "new"
             if (tmdbOk) {
@@ -164,9 +168,13 @@ class Scanner(
                         tmdbId = tmdbId, showKey = null, matchState = state)
                 }
             }
-            store.cleanupShows()
+            if (i % 300 == 299) {             // úklid prázdných seriálů jen občas (je to O(n))
+                store.cleanupShows()
+                store.save()
+            }
             notifyChanged()
         }
+        store.cleanupShows()
         store.save()
     }
 

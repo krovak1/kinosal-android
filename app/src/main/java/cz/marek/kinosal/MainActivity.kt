@@ -15,10 +15,13 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -53,6 +56,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
+            val dark = isDark(vm.themeMode)
+            // ikony stavového řádku podle zvoleného motivu (ne podle systému)
+            DisposableEffect(dark) {
+                val t = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+                    navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+                )
+                onDispose {}
+            }
             KinoTheme(vm.themeMode) { App(vm) }
         }
         // při změně přehrávání / poměru stran aktualizovat parametry PiP (auto-vstup, ikona pauzy)
@@ -120,8 +133,14 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         vm.inPip = isInPictureInPictureMode
-        // rozbalení okna PiP → velký přehrávač (zavření okna řeší onStop)
-        if (!isInPictureInPictureMode && vm.current != null) vm.expand()
+        if (!isInPictureInPictureMode && vm.current != null) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                vm.expand()                 // okno PiP rozbaleno zpět do aplikace → velký přehrávač
+            } else {
+                vm.pauseAndSave()           // okno PiP zavřeno křížkem / stažením → pauza a uložení
+                vm.minimize()
+            }
+        }
     }
 
     override fun onStop() {

@@ -1,0 +1,6 @@
+- Fix: closing the PiP window now pauses playback and saves the position
+- Fix: seeking right after start jumped to the beginning
+- Fix: SMB paths with special characters (#, %, +, ?, commas, apostrophes, diacritics)
+- Faster scanning of large libraries; lists are computed in the background
+- Atomic library saving with backup and recovery
+- Pull to refresh, About section with TMDB attribution

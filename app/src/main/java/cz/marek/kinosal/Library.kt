@@ -207,7 +207,10 @@ class Library(private val store: Store) {
         private val collator: Collator = Collator.getInstance(Locale("cs", "CZ")).apply { strength = Collator.SECONDARY }
 
         fun sort(items: List<PosterItem>, key: String, desc: Boolean): List<PosterItem> = when (key) {
-            "title" -> items.sortedWith { a, b -> collator.compare(a.title, b.title) }.let { if (desc) it.reversed() else it }
+            "title" -> {
+                val c = collator.clone() as Collator      // Collator není bezpečný pro více vláken
+                items.sortedWith { a, b -> c.compare(a.title, b.title) }.let { if (desc) it.reversed() else it }
+            }
             "year" -> {
                 val has = items.filter { it.year > 0 }
                 (if (desc) has.sortedByDescending { it.year } else has.sortedBy { it.year }) + items.filter { it.year <= 0 }

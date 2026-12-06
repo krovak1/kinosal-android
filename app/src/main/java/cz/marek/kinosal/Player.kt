@@ -99,6 +99,8 @@ fun PlayerHost(vm: AppVM) {
     var dur by remember { mutableLongStateOf(0L) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val focus = remember { FocusRequester() }
+    // „další díl“ jen při změně souboru/knihovny, ne při každém překreslení (pozice se mění 2× za s)
+    val hasNext = remember(vm.current?.id, vm.version) { vm.nextEpisode() != null }
 
     if (vm.playerMode == "full" && !vm.inPip) ApplyFullscreen()
 
@@ -164,7 +166,11 @@ fun PlayerHost(vm: AppVM) {
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                     }
                 },
-                update = { it.player = p },
+                update = { if (it.player !== p) it.player = p },
+                onRelease = { v ->
+                    v.player = null                                    // neuvolněný PlayerView by držel přehrávač
+                    (v.context as? MainActivity)?.let { a -> if (a.playerView === v) a.playerView = null }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             // průhledná vrstva pro dotyk (klepnutí = ovládání / zvětšit)
@@ -223,7 +229,7 @@ fun PlayerHost(vm: AppVM) {
                             vm.togglePlay(); touched = System.currentTimeMillis()
                         }
                         CtlBtn(Icons.Default.Forward30, "+30 s") { vm.seekBy(30_000); touched = System.currentTimeMillis() }
-                        if (vm.nextEpisode() != null) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
+                        if (hasNext) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
                         CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { showTracks = true }
                         CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { (ctx as? MainActivity)?.enterPip() }
                         CtlBtn(Icons.Default.FullscreenExit, "Zmenšit") { vm.minimize() }

@@ -93,9 +93,8 @@ object SmbPool {
         return list(s, "").map { if (it.isDir) it.name + "/" else it.name }.sorted()
     }
 
-    /** smbsrc://<idZdroje>/<cesta> – adresa, kterou přehrávač předá SmbDataSource. */
-    fun uri(sourceId: String, rel: String): Uri =
-        Uri.Builder().scheme("smbsrc").authority(sourceId).path("/" + rel).build()
+    /** smbsrc://<idZdroje>/<cesta> – adresa, kterou přehrávač předá SmbDataSource (cesta kódovaná po segmentech). */
+    fun uri(sourceId: String, rel: String): Uri = Uri.parse(PathCodec.uriString(sourceId, rel))
 }
 
 /** Media3 DataSource, který čte video přímo ze Samby (pozicové čtení s 1MB bufferem → přetáčení). */
@@ -115,7 +114,7 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
         transferInitializing(dataSpec)
         val u = dataSpec.uri
         val src = store.source(u.authority) ?: throw IOException("Zdroj ${u.authority} neexistuje")
-        val rel = (u.path ?: "").trimStart('/')
+        val rel = PathCodec.decode(u.encodedPath ?: "")
         val f = try {
             SmbPool.openRead(src, rel)
         } catch (e: Exception) {

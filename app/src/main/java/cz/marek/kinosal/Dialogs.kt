@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -149,7 +151,19 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
             Text("Obraz v obraze: při odchodu z aplikace během přehrávání se video přesune do malého okna.",
                 fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
 
-            Text("Kinosál ${BuildConfig.VERSION_NAME}", fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 16.dp))
+            Sect("O aplikaci")
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            Text("Kinosál ${BuildConfig.VERSION_NAME} pro Android", fontWeight = FontWeight.Bold)
+            Text("Přehrávač filmů a seriálů ze Samba serveru. Autor: Marek Chromý · licence GPL-2.0",
+                fontSize = 12.sp, color = Dim)
+            Text("Údaje o filmech, seriálech a hercích poskytuje The Movie Database (TMDB). " +
+                "Tato aplikace používá TMDB API, ale není schválena ani certifikována společností TMDB.",
+                fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { try { uri.openUri("https://www.themoviedb.org") } catch (_: Exception) {} }) { Text("themoviedb.org") }
+                TextButton(onClick = { try { uri.openUri("https://github.com/krovak1/kinosal-android") } catch (_: Exception) {} }) { Text("GitHub") }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
     editSource?.let { s -> SourceDialog(vm, s, onDismiss = { editSource = null }) }

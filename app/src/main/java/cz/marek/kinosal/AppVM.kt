@@ -86,12 +86,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var autoSubsChecked = false
 
     init {
+        // metadata z disku do paměti na pozadí → první zobrazení knihovny se neseká
+        viewModelScope.launch(Dispatchers.IO) {
+            try { store.warmMeta() } catch (_: Exception) {}
+            withContext(Dispatchers.Main) { bump() }
+        }
         // průběžné ukládání knihovny a pozice přehrávání
         viewModelScope.launch {
             while (isActive) {
                 delay(5000)
                 if (current != null && player?.isPlaying == true) saveProgress()
-                withContext(Dispatchers.IO) { store.save() }
+                withContext(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
             }
         }
         if (store.sources().isNotEmpty()) {
@@ -519,7 +524,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun seekBy(ms: Long) {
         val p = player ?: return
-        p.seekTo((p.currentPosition + ms).coerceIn(0, maxOf(0, p.duration)))
+        val dur = p.duration
+        val target = maxOf(0L, p.currentPosition + ms)
+        // délka ještě nemusí být známá (C.TIME_UNSET) – pak neomezovat shora, jinak by skok vedl na začátek
+        p.seekTo(if (dur != C.TIME_UNSET && dur > 0) minOf(target, dur) else target)
     }
 
     fun minimize() {
@@ -548,14 +556,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun pauseAndSave() {
         player?.pause()
         saveProgress()
-        viewModelScope.launch(Dispatchers.IO) { store.save() }
+        viewModelScope.launch(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
     }
 
     override fun onCleared() {
+        cancelFlag = true
         saveProgress()
         player?.release()
         player = null
-        store.save()
+        try { store.save() } catch (_: Exception) {}
+        discovery.stop()
         super.onCleared()
     }
 }
