@@ -14,8 +14,8 @@ ui() {      # $1 = název kroku
     adb exec-out screencap -p > "shots/$1.png" 2>/dev/null
     note "Obrazovka: $1" "$(python3 scripts/ci_ui.py texts "shots/$1.xml")"
 }
-tap() {     # $1 = text, $2 = krok
-    local xy; xy=$(python3 scripts/ci_ui.py find "shots/$2.xml" "$1")
+tap() {     # $1 = text, $2 = krok, $3 = „last“ (poslední shoda)
+    local xy; xy=$(python3 scripts/ci_ui.py find "shots/$2.xml" "$1" "${3:-}")
     if [ -z "$xy" ]; then fail "Nenalezeno: $1" "na obrazovce $2"; return 1; fi
     adb shell input tap $xy; return 0
 }
@@ -143,7 +143,7 @@ showctl "11d2"; tap "+30 s" "11d2"; sleep 12; crashcheck "po výpadku spojení";
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
 showctl "11e" >/dev/null 2>&1; tap "Zavřít přehrávání" "11e" >/dev/null 2>&1; sleep 2
 home "12-knihovna" && tap "Složky" "12-knihovna" && sleep 3 && ui "12a-slozky"
-tap "Test NAS" "12a-slozky" && sleep 4 && ui "12b-koren" && tap "Filmy" "12b-koren" && sleep 4 && ui "12c-filmy"
+tap "Test NAS" "12a-slozky" && sleep 9 && ui "12b-koren" && tap "Filmy" "12b-koren" last && sleep 4 && ui "12c-filmy"
 tap "Matrix" "12c-filmy" && sleep 4 && ui "12d-matrix" && tap "The.Matrix" "12d-matrix" && sleep 12 && crashcheck "přehrávání ze složky" && playcheck "12e-slozka-prehravani"
 
 # 6) restart aplikace (načtení uložené knihovny)

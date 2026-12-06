@@ -52,8 +52,12 @@ def main():
         print("")
     elif cmd == "find":
         want = sys.argv[3].lower()
-        for n in ns:
-            if want in label(n).lower():
+        # 4. argument „last“ = poslední shoda (např. složka „Filmy“, ne záložka „Filmy“ nahoře)
+        cand = [n for n in ns if want in label(n).lower()]
+        if len(sys.argv) > 4 and sys.argv[4] == "last":
+            cand = cand[::-1]
+        for n in cand:
+            if True:
                 m = re.findall(r"\d+", n.get("bounds") or "")
                 if len(m) == 4:
                     x1, y1, x2, y2 = map(int, m)
