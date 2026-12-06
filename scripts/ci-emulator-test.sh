@@ -34,11 +34,17 @@ crashcheck() {   # $1 = krok
     if ! adb shell pidof $PKG >/dev/null; then fail "Aplikace neběží po kroku $1" "proces nenalezen"; fi
 }
 
+# ukázat ovládání přehrávače – klepnout na video jen když ovládání vidět NENÍ (klepnutí ho přepíná)
+showctl() {
+    adb shell uiautomator dump /sdcard/c.xml >/dev/null 2>&1; adb pull /sdcard/c.xml shots/_c.xml >/dev/null 2>&1
+    python3 scripts/ci_ui.py texts shots/_c.xml | grep -q "Přehrát / pauza" && return 0
+    local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1)
+    adb shell input tap $((W / 2)) $((W * 9 / 32 + 90)); sleep 0.7
+}
+
 # Ověří, že video opravdu hraje: klepnutí na video ukáže ovládání s časem (m:ss) a nesmí být „Chyba přehrávání“.
 playcheck() {
-    local W H; read W H < <(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | tr 'x' ' ')
-    adb shell input tap $((W / 2)) $((W * 9 / 32 + 90))     # střed videa nahoře
-    sleep 1; ui "$1"
+    showctl; ui "$1"
     local t; t=$(python3 scripts/ci_ui.py texts "shots/$1.xml")
     if echo "$t" | grep -q "Chyba přehrávání"; then
         fail "Přehrávání selhalo ($1)" "$(echo "$t" | tr '|' '\n' | grep -A4 'Chyba přehrávání' | head -8)"
@@ -83,7 +89,6 @@ tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"
 playcheck "05-prehravani"
 
 # 4) celá obrazovka a zpět (nejdřív klepnout na video, ať je vidět ovládání), otočení
-showctl() { local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); adb shell input tap $((W / 2)) $((W * 9 / 32 + 90)); sleep 0.7; }
 showctl; ui "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
 adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
 showctl; ui "07-zpet"
