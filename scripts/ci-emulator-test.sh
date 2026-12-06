@@ -40,9 +40,11 @@ ctldump() {
     adb shell uiautomator dump /sdcard/c.xml >/dev/null 2>&1; adb pull /sdcard/c.xml "shots/$1.xml" >/dev/null 2>&1
 }
 showctl() {   # $1 = název kroku (výpis do shots/$1.xml)
-    local step="${1:-_c}" W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1)
-    local X=$((W / 2)) Y=$((W * 9 / 32 + 90))
+    local step="${1:-_c}"
     ctldump "$step"
+    local XY; XY=$(python3 scripts/ci_ui.py video "shots/$step.xml")
+    if [ -z "$XY" ]; then local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); XY="$((W / 2)) $((W * 9 / 32 + 90))"; fi
+    local X Y; read X Y <<< "$XY"
     if python3 scripts/ci_ui.py texts "shots/$step.xml" | grep -q "Přehrát / pauza"; then
         adb shell input tap $X $Y; sleep 0.4
     fi

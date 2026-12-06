@@ -29,6 +29,17 @@ def main():
             if t and t not in seen:
                 seen.append(t)
         print(" | ".join(seen)[:1500])
+    elif cmd == "video":
+        # střed plochy videa (PlayerView / SurfaceView) – funguje na výšku i naležato
+        for n in ns:
+            c = n.get("class") or ""
+            if "SurfaceView" in c or "PlayerView" in c or "TextureView" in c:
+                m = re.findall(r"\d+", n.get("bounds") or "")
+                if len(m) == 4:
+                    x1, y1, x2, y2 = map(int, m)
+                    print((x1 + x2) // 2, y1 + (y2 - y1) // 3)
+                    return
+        print("")
     elif cmd == "find":
         want = sys.argv[3].lower()
         for n in ns:
