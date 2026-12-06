@@ -313,41 +313,108 @@ class Store(context: Context) {
     fun personMeta(id: Int): PersonMeta? = parsed("person:$id") { PersonMeta.fromJson(it) }
 
     // ============================================================ ukládání
-    private fun load(fromBackup: Boolean = false) {
-        val f = File(dir, "library.json")
-        if (!f.exists()) return
-        try {
-            val o = JSONObject(f.readText())
-            nextId = o.optLong("next", 1)
-            o.optJSONArray("media")?.let { a ->
-                for (i in 0 until a.length()) {
-                    val m = try { MediaFile.fromJson(a.getJSONObject(i)) } catch (e: Exception) { continue }
-                    media[m.id] = m
-                    pathIndex[pk(m.sourceId, m.relPath)] = m.id
-                    if (m.id >= nextId) nextId = m.id + 1
+    /**
+     * Knihovna se ukládá po řádcích (library.jsonl): hlavička, pak jeden záznam na řádek.
+     * Čtení i zápis jdou průběžně – i s 20 000 soubory spotřebují jen pár MB paměti
+     * (dřív jeden obří JSON → OutOfMemoryError na telefonu a pád při každém spuštění).
+     */
+    private fun load() {
+        val jl = File(dir, "library.jsonl")
+        val legacy = File(dir, "library.json")
+        if (jl.exists() && jl.length() > 0) {
+            if (!loadLines(jl)) {
+                quarantine(jl)
+                val bak = File(dir, "library.bak.jsonl")
+                if (bak.exists() && bak.length() > 0 && !loadLines(bak)) quarantine(bak)
+            }
+        } else if (legacy.exists() && legacy.length() > 0) {
+            if (loadLegacy(legacy)) {
+                dirty = true                 // uložit hned v novém formátu
+            }
+            quarantine(legacy)               // starý formát už nepoužívat (při chybě by padal pořád)
+        }
+    }
+
+    private fun clearAllLocked() {
+        media.clear(); pathIndex.clear(); shows.clear(); progress.clear(); overrides.clear(); nextId = 1
+    }
+
+    private fun quarantine(f: File) {
+        try { f.renameTo(File(dir, f.name + ".bad")) } catch (_: Throwable) {}
+    }
+
+    private fun putMedia(m: MediaFile) {
+        media[m.id] = m
+        pathIndex[pk(m.sourceId, m.relPath)] = m.id
+        if (m.id >= nextId) nextId = m.id + 1
+    }
+
+    /** Řádky: "H {…}", "M {…}", "S {…}", "P <id> {…}", "O <klíč>\t{…}". */
+    private fun loadLines(f: File): Boolean = try {
+        f.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            for (line in lines) {
+                if (line.length < 3) continue
+                try {
+                    when (line[0]) {
+                        'H' -> nextId = maxOf(nextId, JSONObject(line.substring(2)).optLong("next", 1))
+                        'M' -> putMedia(MediaFile.fromJson(JSONObject(line.substring(2))))
+                        'S' -> Show.fromJson(JSONObject(line.substring(2))).let { shows[it.key] = it }
+                        'P' -> {
+                            val sp = line.indexOf(' ', 2)
+                            progress[line.substring(2, sp).toLong()] = Progress.fromJson(JSONObject(line.substring(sp + 1)))
+                        }
+                        'O' -> {
+                            val tab = line.indexOf('\t', 2)
+                            overrides[line.substring(2, tab)] = Override.fromJson(JSONObject(line.substring(tab + 1)))
+                        }
+                    }
+                } catch (e: Exception) {
+                    // jeden poškozený řádek nesmí shodit celou knihovnu
                 }
-            }
-            o.optJSONArray("shows")?.let { a ->
-                for (i in 0 until a.length()) {
-                    val s = Show.fromJson(a.getJSONObject(i))
-                    shows[s.key] = s
-                }
-            }
-            o.optJSONObject("progress")?.let { p ->
-                p.keys().forEach { k -> progress[k.toLong()] = Progress.fromJson(p.getJSONObject(k)) }
-            }
-            o.optJSONObject("overrides")?.let { p ->
-                p.keys().forEach { k -> overrides[k] = Override.fromJson(p.getJSONObject(k)) }
-            }
-        } catch (e: Exception) {
-            // poškozený soubor: schovat kopii a zkusit poslední úspěšně zapsanou zálohu
-            try { f.copyTo(File(dir, "library.broken.json"), overwrite = true) } catch (_: Exception) {}
-            media.clear(); pathIndex.clear(); shows.clear(); progress.clear(); overrides.clear(); nextId = 1
-            val bak = File(dir, "library.bak.json")
-            if (!fromBackup && bak.exists() && bak.length() > 0) {
-                try { bak.copyTo(f, overwrite = true); load(fromBackup = true) } catch (_: Exception) {}
             }
         }
+        true
+    } catch (t: Throwable) {        // i OutOfMemoryError
+        clearAllLocked()
+        false
+    }
+
+    /** Starý formát (verze 1.0–1.1): jeden velký JSON. Načte se chráněně a převede. */
+    private fun loadLegacy(f: File): Boolean = try {
+        val o = JSONObject(f.readText())
+        nextId = o.optLong("next", 1)
+        o.optJSONArray("media")?.let { a ->
+            for (i in 0 until a.length()) {
+                try { putMedia(MediaFile.fromJson(a.getJSONObject(i))) } catch (_: Exception) {}
+            }
+        }
+        o.optJSONArray("shows")?.let { a ->
+            for (i in 0 until a.length()) {
+                try { Show.fromJson(a.getJSONObject(i)).let { shows[it.key] = it } } catch (_: Exception) {}
+            }
+        }
+        o.optJSONObject("progress")?.let { p ->
+            p.keys().forEach { k -> try { progress[k.toLong()] = Progress.fromJson(p.getJSONObject(k)) } catch (_: Exception) {} }
+        }
+        o.optJSONObject("overrides")?.let { p ->
+            p.keys().forEach { k -> try { overrides[k] = Override.fromJson(p.getJSONObject(k)) } catch (_: Exception) {} }
+        }
+        true
+    } catch (t: Throwable) {
+        clearAllLocked()
+        false
+    }
+
+    /** Vymaže knihovnu (soubory, seriály, průběh, úpravy) a cache metadat. Zdroje a nastavení zůstanou. */
+    fun clearLibrary() {
+        synchronized(lock) {
+            clearAllLocked()
+            metaCache.clear()
+            metaParsed.clear()
+            dirty = true
+        }
+        metaDir.listFiles()?.forEach { try { it.delete() } catch (_: Throwable) {} }
+        save()
     }
 
     /** Načte metadata z disku do paměti (na pozadí), aby se seznamy na hlavním vlákně nesekaly. */
@@ -372,39 +439,44 @@ class Store(context: Context) {
     }
 
     private fun saveLocked() {
-        val txt = synchronized(lock) {
+        // snímek pod zámkem (jen odkazy – záznamy jsou neměnné), zápis už mimo zámek
+        val snap = synchronized(lock) {
             if (!dirty) return
-            val o = JSONObject()
-            o.put("next", nextId)
-            val a = JSONArray()
-            media.values.forEach { a.put(it.toJson()) }
-            o.put("media", a)
-            val s = JSONArray()
-            shows.values.forEach { s.put(it.toJson()) }
-            o.put("shows", s)
-            val p = JSONObject()
-            progress.forEach { (k, v) -> p.put(k.toString(), v.toJson()) }
-            o.put("progress", p)
-            val ov = JSONObject()
-            overrides.forEach { (k, v) -> ov.put(k, v.toJson()) }
-            o.put("overrides", ov)
             dirty = false
-            o.toString()
+            Snapshot(nextId, media.values.toList(), shows.values.toList(), progress.toMap(), overrides.toMap())
         }
-        val f = File(dir, "library.json")
-        val tmp = File(dir, "library.json.tmp")
+        val f = File(dir, "library.jsonl")
+        val tmp = File(dir, "library.jsonl.tmp")
         try {
-            java.io.FileOutputStream(tmp).use { out ->
-                out.write(txt.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+            java.io.FileOutputStream(tmp).use { fos ->
+                val w = java.io.BufferedWriter(java.io.OutputStreamWriter(fos, Charsets.UTF_8), 1 shl 16)
+                w.write("H "); w.write(JSONObject().put("next", snap.next).put("v", 2).toString()); w.newLine()
+                for (m in snap.media) { w.write("M "); w.write(m.toJson().toString()); w.newLine() }
+                for (sh in snap.shows) { w.write("S "); w.write(sh.toJson().toString()); w.newLine() }
+                for ((k, v) in snap.progress) { w.write("P $k "); w.write(v.toJson().toString()); w.newLine() }
+                for ((k, v) in snap.overrides) { w.write("O $k\t"); w.write(v.toJson().toString()); w.newLine() }
+                w.flush()
+                fos.fd.sync()
             }
-            if (f.exists() && f.length() > 0) f.copyTo(File(dir, "library.bak.json"), overwrite = true)
+            if (f.exists() && f.length() > 0) {
+                val bak = File(dir, "library.bak.jsonl")
+                bak.delete()
+                f.renameTo(bak)
+            }
             if (!tmp.renameTo(f)) {
                 tmp.copyTo(f, overwrite = true)
                 tmp.delete()
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             synchronized(lock) { dirty = true }      // zkusit znovu při dalším ukládání
         }
     }
+
+    private class Snapshot(
+        val next: Long,
+        val media: List<MediaFile>,
+        val shows: List<Show>,
+        val progress: Map<Long, Progress>,
+        val overrides: Map<String, Override>,
+    )
 }

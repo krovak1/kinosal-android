@@ -1,5 +1,16 @@
 # Změny
 
+
+## 1.2.0
+- Přehrávač nahoře přes celou šířku (jako TV Watch), pod ním detail filmu / díly seriálu / knihovna;
+  na tabletu a TV vpravo nahoře nad detailem; celá obrazovka tlačítkem
+- Oprava pádu při spuštění s velkou knihovnou: knihovna se ukládá po řádcích (library.jsonl) místo
+  jednoho obřího JSON (OutOfMemoryError), starý soubor se převede, poškozený odloží; víc paměti (largeHeap)
+- Nouzový režim po pádu: ukáže text chyby (Kopírovat / Sdílet), nespouští sken ani hledání;
+  „Vymazat knihovnu“
+- Všechny úlohy na pozadí (sken, hledání v síti, Samba, přehrávání) zachytí i Error – aplikaci neshodí
+- Automatický test v emulátoru na GitHubu (Samba server, sken, detail, přehrávání, otočení, restart)
+
 ## 1.1.0
 - Oprava: zavření okna PiP už nenechá zvuk hrát na pozadí (pauza + uložení pozice)
 - Oprava: přetáčení hned po spuštění videa skočilo na začátek (neznámá délka)

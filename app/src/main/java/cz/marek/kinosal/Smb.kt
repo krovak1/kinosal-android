@@ -116,10 +116,16 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
         val src = store.source(u.authority) ?: throw IOException("Zdroj ${u.authority} neexistuje")
         val rel = PathCodec.decode(u.encodedPath ?: "")
         val f = try {
-            SmbPool.openRead(src, rel)
-        } catch (e: Exception) {
-            SmbPool.reset()               // spojení mohlo vypršet – zkusit znovu
-            SmbPool.openRead(src, rel)
+            try {
+                SmbPool.openRead(src, rel)
+            } catch (e: Exception) {
+                SmbPool.reset()               // spojení mohlo vypršet – zkusit znovu
+                SmbPool.openRead(src, rel)
+            }
+        } catch (e: IOException) {
+            throw e
+        } catch (t: Throwable) {              // přehrávač zvládne jen IOException – jinak by aplikace spadla
+            throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
         }
         file = f
         val size = f.fileInformation.standardInformation.endOfFile
@@ -141,10 +147,17 @@ class SmbDataSource(private val store: Store) : BaseDataSource(true) {
             bufStart = pos
             val want = minOf(buf.size.toLong(), end - pos).toInt()
             var got = 0
-            while (got < want) {
-                val r = f.read(buf, bufStart + got, got, want - got)
-                if (r <= 0) break
-                got += r
+            try {
+                while (got < want) {
+                    val r = f.read(buf, bufStart + got, got, want - got)
+                    if (r <= 0) break
+                    got += r
+                }
+            } catch (e: IOException) {
+                throw e
+            } catch (t: Throwable) {          // výpadek spojení apod. → řízená chyba přehrávání, ne pád
+                bufLen = 0
+                throw IOException("Samba: ${t.javaClass.simpleName}: ${t.message}", t)
             }
             bufLen = got
             if (got == 0) return C.RESULT_END_OF_INPUT

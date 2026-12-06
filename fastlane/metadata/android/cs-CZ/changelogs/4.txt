@@ -1,0 +1,1 @@
+Přehrávač nahoře jako v TV Watch, informace pod videem. Oprava pádu při spuštění s velkou knihovnou, nouzový režim s textem chyby.

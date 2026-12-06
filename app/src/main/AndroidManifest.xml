@@ -12,7 +12,9 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <application
+        android:name=".KinosalApp"
         android:allowBackup="true"
+        android:largeHeap="true"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

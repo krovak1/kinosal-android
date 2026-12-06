@@ -30,8 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,12 +84,13 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-/** Přehrávač jako vrstva nad aplikací: celá obrazovka, mini okno v rohu, nebo PiP. */
+/**
+ * Přehrávač. [full] = celá obrazovka (nebo PiP); jinak je to pás nahoře přes celou šířku (16:9)
+ * a pod ním aplikace pokračuje s informacemi – stejně jako v TV Watch.
+ */
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerHost(vm: AppVM) {
-    val full = vm.playerMode == "full" || vm.inPip
-    val mini = !full && vm.playerMode == "mini"
+fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
     val p = vm.player
     val ctx = LocalContext.current
     var overlay by remember { mutableStateOf(true) }
@@ -99,10 +100,11 @@ fun PlayerHost(vm: AppVM) {
     var dur by remember { mutableLongStateOf(0L) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val focus = remember { FocusRequester() }
-    // „další díl“ jen při změně souboru/knihovny, ne při každém překreslení (pozice se mění 2× za s)
+    // „další díl“ jen při změně souboru/knihovny, ne při každém překreslení
     val hasNext = remember(vm.current?.id, vm.version) { vm.nextEpisode() != null }
+    val showControls = overlay && !vm.inPip
 
-    if (vm.playerMode == "full" && !vm.inPip) ApplyFullscreen()
+    if (full && !vm.inPip) ApplyFullscreen()
 
     LaunchedEffect(p) {
         while (true) {
@@ -114,126 +116,120 @@ fun PlayerHost(vm: AppVM) {
         }
     }
     // auto-skrytí ovládání po 4 s (jako TV Watch)
-    LaunchedEffect(touched, vm.playing, full) {
-        if (full && vm.playing) {
+    LaunchedEffect(touched, vm.playing) {
+        if (vm.playing) {
             delay(4000)
             overlay = false
         }
     }
     LaunchedEffect(full) {
-        if (full && !vm.inPip) {
-            overlay = true
-            touched = System.currentTimeMillis()
-            try { focus.requestFocus() } catch (_: Exception) {}
-        }
+        overlay = true
+        touched = System.currentTimeMillis()
+        if (full && !vm.inPip) try { focus.requestFocus() } catch (_: Exception) {}
     }
 
-    Box(Modifier.fillMaxSize()) {
-        val videoMod = if (full) {
-            Modifier.fillMaxSize()
-        } else {
-            Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(12.dp)
-                .width(if (isWide()) 320.dp else 220.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))
+    Box(
+        modifier.background(Color.Black)
+            .focusRequester(focus)
+            .focusable()
+            .onKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                touched = System.currentTimeMillis()
+                if (overlay) return@onKeyEvent false        // s ovládáním nechat D-pad pohybovat mezi tlačítky
+                when (e.key) {
+                    Key.DirectionLeft -> { vm.seekBy(-10_000); true }
+                    Key.DirectionRight -> { vm.seekBy(30_000); true }
+                    Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> { vm.togglePlay(); overlay = true; true }
+                    Key.DirectionUp, Key.DirectionDown, Key.Menu -> { overlay = true; true }
+                    Key.MediaNext -> { vm.playNext(); true }
+                    else -> false
+                }
+            },
+    ) {
+        AndroidView(
+            factory = { c ->
+                PlayerView(c).apply {
+                    (c as? MainActivity)?.playerView = this      // pro sourceRectHint u PiP
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    keepScreenOn = true
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                }
+            },
+            update = { if (it.player !== p) it.player = p },
+            onRelease = { v ->
+                v.player = null
+                (v.context as? MainActivity)?.let { a -> if (a.playerView === v) a.playerView = null }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // dotyk: klepnutí = ukázat/skrýt ovládání, dvojklepnutí vlevo/vpravo = −10/+30 s
+        Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+            overlay = !overlay
+            touched = System.currentTimeMillis()
+        })
+
+        if (vm.buffering) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         }
-        Box(
-            videoMod.background(Color.Black)
-                .focusRequester(focus)
-                .focusable()
-                .onKeyEvent { e ->
-                    if (!full || e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    touched = System.currentTimeMillis()
-                    if (overlay) {
-                        // s viditelným ovládáním nechat pohyb mezi tlačítky na systému
-                        return@onKeyEvent false
-                    }
-                    when (e.key) {
-                        Key.DirectionLeft -> { vm.seekBy(-10_000); true }
-                        Key.DirectionRight -> { vm.seekBy(30_000); true }
-                        Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> { vm.togglePlay(); overlay = true; true }
-                        Key.DirectionUp, Key.DirectionDown, Key.Menu -> { overlay = true; true }
-                        Key.MediaNext -> { vm.playNext(); true }
-                        else -> false
-                    }
-                },
-        ) {
-            AndroidView(
-                factory = { c ->
-                    PlayerView(c).apply {
-                        (c as? MainActivity)?.playerView = this      // pro sourceRectHint u PiP
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        keepScreenOn = true
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    }
-                },
-                update = { if (it.player !== p) it.player = p },
-                onRelease = { v ->
-                    v.player = null                                    // neuvolněný PlayerView by držel přehrávač
-                    (v.context as? MainActivity)?.let { a -> if (a.playerView === v) a.playerView = null }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-            // průhledná vrstva pro dotyk (klepnutí = ovládání / zvětšit)
-            Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                if (mini) vm.expand() else {
-                    overlay = !overlay
-                    touched = System.currentTimeMillis()
-                }
-            })
+        val err = vm.playError
+        if (err != null && !vm.inPip) {
+            Text("Chyba přehrávání: $err", color = Bad, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.Center).padding(16.dp)
+                    .clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(12.dp))
+        }
 
-            if (vm.buffering && !mini) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-            }
-            val err = vm.playError
-            if (err != null && !mini) {
-                Text("Chyba přehrávání: $err", color = Bad, modifier = Modifier.align(Alignment.Center).padding(24.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)).padding(12.dp))
-            }
-
-            if (mini) {
-                MiniControls(vm, pos, dur, onPip = { (ctx as? MainActivity)?.enterPip() })
-            } else if (full && !vm.inPip && overlay) {
-                val (title, sub) = vm.current?.let { vm.lib.mediaTitle(it) } ?: ("" to "")
-                // horní lišta
-                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x99000000)).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { vm.minimize() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zmenšit", tint = Color.White) }
-                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (sub.isNotBlank()) Text(sub, color = Color(0xFFBBBBBB), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { vm.closePlayer() }) { Icon(Icons.Default.Close, "Zavřít", tint = Color.White) }
+        if (showControls) {
+            val (title, sub) = vm.current?.let { vm.lib.mediaTitle(it) } ?: ("" to "")
+            val small = !full
+            // horní lišta
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x99000000))
+                .padding(horizontal = 4.dp, vertical = if (small) 0.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (full) IconButton(onClick = { vm.minimize() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět", tint = Color.White)
                 }
-                // spodní ovládání
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000))
-                    .navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val shown = drag?.let { (it * dur).toLong() } ?: pos
-                        Text(fmtTime(shown), color = Color.White, fontSize = 12.sp)
-                        Slider(
-                            value = drag ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                            onValueChange = { drag = it; touched = System.currentTimeMillis() },
-                            onValueChangeFinished = {
-                                drag?.let { f -> p?.seekTo((f * dur).toLong()) }
-                                drag = null
-                            },
-                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AccentDark,
-                                inactiveTrackColor = Color(0x55FFFFFF)),
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                        )
-                        Text(fmtTime(dur), color = Color.White, fontSize = 12.sp)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        CtlBtn(Icons.Default.Replay10, "−10 s") { vm.seekBy(-10_000); touched = System.currentTimeMillis() }
-                        CtlBtn(if (vm.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Přehrát / pauza") {
-                            vm.togglePlay(); touched = System.currentTimeMillis()
-                        }
-                        CtlBtn(Icons.Default.Forward30, "+30 s") { vm.seekBy(30_000); touched = System.currentTimeMillis() }
-                        if (hasNext) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
-                        CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { showTracks = true }
-                        CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { (ctx as? MainActivity)?.enterPip() }
-                        CtlBtn(Icons.Default.FullscreenExit, "Zmenšit") { vm.minimize() }
-                    }
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (small) 13.sp else 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (sub.isNotBlank()) Text(sub, color = Color(0xFFBBBBBB), fontSize = if (small) 11.sp else 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { vm.closePlayer() }) { Icon(Icons.Default.Close, "Zavřít přehrávání", tint = Color.White) }
+            }
+            // prostřední tlačítka (−10 / přehrát / +30) – velké, jako v TV Watch
+            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (small) 18.dp else 36.dp)) {
+                BigBtn(Icons.Default.Replay10, "−10 s", small) { vm.seekBy(-10_000); touched = System.currentTimeMillis() }
+                BigBtn(if (vm.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Přehrát / pauza", small, main = true) {
+                    vm.togglePlay(); touched = System.currentTimeMillis()
+                }
+                BigBtn(Icons.Default.Forward30, "+30 s", small) { vm.seekBy(30_000); touched = System.currentTimeMillis() }
+            }
+            // spodní lišta: posuvník + další tlačítka
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000))
+                .then(if (full) Modifier.navigationBarsPadding() else Modifier)
+                .padding(horizontal = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val shown = drag?.let { (it * dur).toLong() } ?: pos
+                    Text(fmtTime(shown), color = Color.White, fontSize = 11.sp)
+                    Slider(
+                        value = drag ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+                        onValueChange = { drag = it; touched = System.currentTimeMillis() },
+                        onValueChangeFinished = {
+                            drag?.let { f -> if (dur > 0) p?.seekTo((f * dur).toLong()) }
+                            drag = null
+                        },
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AccentDark,
+                            inactiveTrackColor = Color(0x55FFFFFF)),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(if (small) 28.dp else 40.dp),
+                    )
+                    Text(fmtTime(dur), color = Color.White, fontSize = 11.sp)
+                    if (hasNext) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
+                    CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { showTracks = true }
+                    CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { (ctx as? MainActivity)?.enterPip() }
+                    if (full) CtlBtn(Icons.Default.FullscreenExit, "Zmenšit") { vm.minimize() }
+                    else CtlBtn(Icons.Default.Fullscreen, "Celá obrazovka") { vm.expand() }
                 }
             }
         }
@@ -242,28 +238,16 @@ fun PlayerHost(vm: AppVM) {
 }
 
 @Composable
-private fun MiniControls(vm: AppVM, pos: Long, dur: Long, onPip: () -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Color(0x66000000)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundBtn(Icons.Default.OpenInFull, "Zvětšit") { vm.expand() }
-            Spacer(Modifier.width(4.dp))
-            RoundBtn(if (vm.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Přehrát / pauza") { vm.togglePlay() }
-            Spacer(Modifier.width(4.dp))
-            RoundBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { onPip() }
-            Spacer(Modifier.weight(1f))
-            RoundBtn(Icons.Default.Close, "Zavřít přehrávání", danger = true) { vm.closePlayer() }
-        }
-        if (dur > 0) {
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).height(3.dp).background(AccentDark))
-        }
+private fun BigBtn(icon: ImageVector, desc: String, small: Boolean, main: Boolean = false, onClick: () -> Unit) {
+    val size = when {
+        main && small -> 52.dp
+        main -> 72.dp
+        small -> 40.dp
+        else -> 56.dp
     }
-}
-
-@Composable
-private fun RoundBtn(icon: ImageVector, desc: String, danger: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.size(34.dp).clip(CircleShape).background(if (danger) Color(0xCCD9363E) else Color(0x99000000))
-        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, desc, tint = Color.White, modifier = Modifier.size(20.dp))
+    Box(Modifier.size(size).clip(CircleShape).background(Color(0x66000000)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = Color.White, modifier = Modifier.size(size * 0.6f))
     }
 }
 

@@ -60,3 +60,56 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Kinosál $VER (Android)" \
             --notes "APK pro Android 8+ (telefon, tablet, Android TV). Instalace: stáhněte APK a povolte instalaci z neznámých zdrojů."
           gh release upload "$TAG" dist/*.apk --clobber
+
+  emulator:
+    name: Test v emulátoru (Android 14)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Samba server se zkušebními videi
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q samba ffmpeg >/dev/null
+          sudo mkdir -p "/srv/video/Filmy/Pelíšky (1999)" "/srv/video/Filmy/Matrix" "/srv/video/Seriály/Breaking Bad/Season 01"
+          ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=25 -f lavfi -i sine=f=440 -t 40 \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /tmp/t.mkv
+          sudo cp /tmp/t.mkv "/srv/video/Filmy/Pelíšky (1999)/Pelisky.1999.CZ.1080p.mkv"
+          sudo cp /tmp/t.mkv "/srv/video/Filmy/Matrix/The.Matrix.1999.mkv"
+          for e in 01 02; do sudo cp /tmp/t.mkv "/srv/video/Seriály/Breaking Bad/Season 01/Breaking.Bad.S01E$e.mkv"; done
+          printf '1\n00:00:01,000 --> 00:00:09,000\nAhoj světe\n' | sudo tee "/srv/video/Filmy/Pelíšky (1999)/Pelisky.1999.CZ.1080p.cs.srt" >/dev/null
+          sudo chmod -R a+rX /srv/video
+          printf '[global]\n server min protocol = SMB2\n map to guest = Bad User\n[video]\n path = /srv/video\n read only = yes\n valid users = marek\n' | sudo tee /etc/samba/smb.conf >/dev/null
+          sudo useradd -M marek || true
+          (echo heslo; echo heslo) | sudo smbpasswd -s -a marek
+          sudo systemctl restart smbd || sudo smbd -D
+          sleep 2; smbclient -L 127.0.0.1 -U marek%heslo | head -5 || true
+      - name: Sestavení (debug)
+        run: |
+          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+          chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+      - name: Emulátor + test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/ci-emulator-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-snimky
+          path: shots/
+

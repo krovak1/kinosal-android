@@ -100,33 +100,51 @@ fun App(vm: AppVM) {
 
     BackHandler(enabled = vm.playerMode == "full" || vm.stack.isNotEmpty()) { vm.back() }
 
+    val crash = vm.crashText
+    if (crash != null) {
+        CrashScreen(vm, crash)
+        return
+    }
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
-            if (!vm.inPip) {
+            val playerOn = vm.playerMode != "hidden" && vm.current != null
+            if (vm.inPip || (playerOn && vm.playerMode == "full")) {
+                // celá obrazovka / PiP: jen video
+                PlayerHost(vm, full = true, modifier = Modifier.fillMaxSize())
+            } else {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val top = vm.stack.lastOrNull()
                     if (isWide()) {
+                        // tablet / TV / na šířku: knihovna vlevo, vpravo video nahoře a pod ním detail
                         Row(Modifier.fillMaxSize()) {
                             MainPane(vm, Modifier.width(420.dp).fillMaxHeight(),
                                 onSettings = { showSettings = true }, onFilter = { showFilter = true },
                                 onAddSource = { addSource = true })
                             VerticalDivider(color = Surface2)
-                            Box(Modifier.weight(1f).fillMaxHeight()) {
-                                if (top == null) WidePlaceholder() else ScreenContent(vm, top)
+                            Column(Modifier.weight(1f).fillMaxHeight()) {
+                                if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    if (top == null) WidePlaceholder() else ScreenContent(vm, top)
+                                }
                             }
                         }
                     } else {
-                        if (top == null) {
-                            MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
-                                onFilter = { showFilter = true }, onAddSource = { addSource = true })
-                        } else {
-                            ScreenContent(vm, top)
+                        // telefon na výšku: video nahoře přes celou šířku, pod ním všechny informace
+                        Column(Modifier.fillMaxSize()) {
+                            if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                if (top == null) {
+                                    MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
+                                        onFilter = { showFilter = true }, onAddSource = { addSource = true })
+                                } else {
+                                    ScreenContent(vm, top)
+                                }
+                            }
                         }
                     }
                 }
             }
-            // přehrávač je vrstva nad obsahem: velký / mini v rohu / PiP
-            if (vm.playerMode != "hidden" || vm.inPip) PlayerHost(vm)
 
             val msg = vm.message
             if (msg != null && !vm.inPip) {

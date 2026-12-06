@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,10 +62,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var filterState by mutableIntStateOf(store.getInt("filter_state", 0))
     var filterGenre by mutableStateOf<String?>(null)
 
+    // pád z minulého spuštění → nouzový režim (bez auto-hledání, skenu a přehrávání)
+    var crashText by mutableStateOf(KinosalApp.readCrash(app))
+        private set
+    val safeMode = crashText != null
+
+    /**
+     * Pojistka pro všechny úlohy na pozadí: chyba (i Error jako OutOfMemoryError / NoClassDefFoundError)
+     * neshodí aplikaci, jen se ukáže hláška a zapíše se jako nefatální.
+     */
+    private val guard = CoroutineExceptionHandler { _, e ->
+        android.util.Log.e("Kinosal", "Chyba na pozadí", e)
+        viewModelScope.launch(Dispatchers.Main) { message = "⚠ Chyba: ${e.javaClass.simpleName}: ${e.message ?: ""}".take(300) }
+    }
+    private val bg: CoroutineScope get() = CoroutineScope(viewModelScope.coroutineContext + guard)
+
     // přehrávač
     var player by mutableStateOf<ExoPlayer?>(null)
         private set
-    var playerMode by mutableStateOf("hidden")      // full | mini | hidden
+    /** top = video nahoře, pod ním informace (jako TV Watch) · full = celá obrazovka · hidden */
+    var playerMode by mutableStateOf("hidden")
     var current by mutableStateOf<MediaFile?>(null)
         private set
     var playing by mutableStateOf(false)
@@ -87,29 +105,44 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     init {
         // metadata z disku do paměti na pozadí → první zobrazení knihovny se neseká
-        viewModelScope.launch(Dispatchers.IO) {
+        bg.launch(Dispatchers.IO) {
             try { store.warmMeta() } catch (_: Exception) {}
             withContext(Dispatchers.Main) { bump() }
         }
         // průběžné ukládání knihovny a pozice přehrávání
-        viewModelScope.launch {
+        bg.launch {
             while (isActive) {
                 delay(5000)
                 if (current != null && player?.isPlaying == true) saveProgress()
-                withContext(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
+                withContext(Dispatchers.IO) { try { store.save() } catch (_: Throwable) {} }
             }
         }
-        if (store.sources().isNotEmpty()) {
-            scan()
-            checkServerIps()
-        } else if (store.autoDiscover) {
-            discover()
+        if (!safeMode) {
+            if (store.sources().isNotEmpty()) {
+                scan()
+                checkServerIps()
+            } else if (store.autoDiscover) {
+                discover()
+            }
+        }
+    }
+
+    /** Zavřít hlášení o pádu a pokračovat normálně. */
+    fun dismissCrash() {
+        try { KinosalApp.crashFile(getApplication()).delete() } catch (_: Throwable) {}
+        crashText = null
+    }
+
+    fun clearLibrary() {
+        bg.launch(Dispatchers.IO) {
+            store.clearLibrary()
+            withContext(Dispatchers.Main) { message = "Knihovna vymazána – spusťte Aktualizovat."; bump() }
         }
     }
 
     // ============================================================ hledání v síti
     fun discover() {
-        discovery.start(viewModelScope)
+        discovery.start(bg)
     }
 
     /**
@@ -120,7 +153,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val named = store.sources().filter { it.serverName.isNotBlank() && NetUtil.isIpv4(it.host) }
         if (named.isEmpty()) return
         discover()
-        viewModelScope.launch {
+        bg.launch {
             discovery.awaitDone()
             var changed = false
             for (s in store.sources()) {
@@ -141,10 +174,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun listShares(host: String, user: String, password: String, domain: String): List<String> =
-        withContext(Dispatchers.IO) { Shares.list(host, user, password, domain) }
+        withContext(Dispatchers.IO) { safeCall { Shares.list(host, user, password, domain) } }
 
     suspend fun listFolders(host: String, share: String, path: String, user: String, password: String, domain: String): List<String> =
-        withContext(Dispatchers.IO) { Shares.folders(host, share, path, user, password, domain) }
+        withContext(Dispatchers.IO) { safeCall { Shares.folders(host, share, path, user, password, domain) } }
+
+    /** SMB knihovny umí vyhodit i Error (NoClassDefFoundError…) – převést na Exception, ať ho UI zachytí. */
+    private inline fun <T> safeCall(block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        throw e
+    } catch (t: Throwable) {
+        throw RuntimeException("${t.javaClass.simpleName}: ${t.message}", t)
+    }
 
     /** Zdroj vybraný z hledání v síti – rovnou uložit a načíst knihovnu. */
     fun addFoundSource(s: SmbSource) {
@@ -170,14 +212,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         scanning = true
         cancelFlag = false
         scanStatus = "Začínám…"
-        scanJob = viewModelScope.launch(Dispatchers.IO) {
+        scanJob = bg.launch(Dispatchers.IO) {
             val sc = Scanner(store, progress = { s -> ui { scanStatus = s } }, changed = { ui { bump() } },
                 cancelled = { cancelFlag })
             try {
                 if (force) store.deleteAllMeta()
                 sc.run(force)
-            } catch (e: Exception) {
-                sc.errors += e.message ?: e.javaClass.simpleName
+            } catch (e: Throwable) {        // i Error – sken nesmí shodit aplikaci
+                sc.errors += "${e.javaClass.simpleName}: ${e.message ?: ""}"
             }
             withContext(Dispatchers.Main) {
                 scanning = false
@@ -200,7 +242,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** Metadata jednoho titulu hned (nečeká na sken). */
     fun fetchNow(kind: String, id: Int, after: (() -> Unit)? = null) {
         if (store.tmdbKey.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        bg.launch(Dispatchers.IO) {
             try {
                 Scanner(store).fetchTitle(kind, id)
             } catch (e: Exception) {
@@ -241,7 +283,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         try {
             val names = SmbPool.test(s)
             "✓ Připojeno. Obsah: " + (names.take(12).joinToString(", ").ifEmpty { "(prázdné)" }) + if (names.size > 12) " …" else ""
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             "✗ Chyba: ${e.message ?: e.javaClass.simpleName}"
         }
     }
@@ -488,7 +530,21 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         p.setMediaItem(item, maxOf(0L, start - 3000))
         p.prepare()
         p.playWhenReady = true
-        playerMode = "full"
+        if (playerMode == "hidden") playerMode = "top"      // video nahoře, informace pod ním (jako TV Watch)
+        showDetailOf(m)
+    }
+
+    /** Pod videem ukázat detail toho, co hraje (když tam zrovna není). */
+    private fun showDetailOf(m: MediaFile) {
+        val want: Screen = if (m.kind == "episode" && m.showKey != null) Screen.Series(m.showKey) else Screen.Movie(m.id)
+        val top = stack.lastOrNull()
+        val already = when {
+            top == want -> true
+            top is Screen.Movie && want is Screen.Movie ->
+                store.media(top.mediaId)?.tmdbId?.let { it == m.tmdbId } ?: false
+            else -> false
+        }
+        if (!already) stack.add(want)
     }
 
     fun saveProgress() {
@@ -530,18 +586,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         p.seekTo(if (dur != C.TIME_UNSET && dur > 0) minOf(target, dur) else target)
     }
 
+    /** Z celé obrazovky zpět: video nahoře, informace pod ním. */
     fun minimize() {
         if (current == null) {
             closePlayer()
             return
         }
         saveProgress()
-        playerMode = "mini"
+        playerMode = "top"
         bump()
     }
 
+    /** Celá obrazovka. */
     fun expand() {
-        playerMode = "full"
+        if (current != null) playerMode = "full"
     }
 
     fun closePlayer() {
@@ -556,7 +614,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun pauseAndSave() {
         player?.pause()
         saveProgress()
-        viewModelScope.launch(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
+        bg.launch(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
     }
 
     override fun onCleared() {
