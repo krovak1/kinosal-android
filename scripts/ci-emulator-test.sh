@@ -135,6 +135,12 @@ tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-seria
 home "11b-knihovna" && tap "Seriály" "11b-knihovna" && sleep 3 && ui "11b-serialy"
 tap "Návštěvníci" "11b-serialy" && sleep 4 && ui "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
 
+# 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
+showctl "11e" >/dev/null 2>&1; tap "Zavřít přehrávání" "11e" >/dev/null 2>&1; sleep 2
+home "12-knihovna" && tap "Složky" "12-knihovna" && sleep 3 && ui "12a-slozky"
+tap "Test NAS" "12a-slozky" && sleep 4 && ui "12b-koren" && tap "Filmy" "12b-koren" && sleep 4 && ui "12c-filmy"
+tap "Matrix" "12c-filmy" && sleep 4 && ui "12d-matrix" && tap "The.Matrix" "12d-matrix" && sleep 12 && crashcheck "přehrávání ze složky" && playcheck "12e-slozka-prehravani"
+
 # 6) restart aplikace (načtení uložené knihovny)
 adb shell am force-stop $PKG; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity

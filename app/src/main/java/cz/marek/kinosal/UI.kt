@@ -99,7 +99,7 @@ fun App(vm: AppVM) {
     var showFilter by remember { mutableStateOf(false) }
     var addSource by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = vm.playerMode == "full" || vm.stack.isNotEmpty()) { vm.back() }
+    BackHandler(enabled = vm.playerMode == "full" || vm.stack.isNotEmpty() || (vm.tab == 3 && vm.browseSourceId != null)) { vm.back() }
 
     val crash = vm.crashText
     if (crash != null) {
@@ -212,7 +212,7 @@ fun MainPane(
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Nastavení", tint = Dim) }
         }
         TabRow(selectedTabIndex = vm.tab, containerColor = Color.Transparent) {
-            listOf("Domů", "Filmy", "Seriály").forEachIndexed { i, t ->
+            listOf("Domů", "Filmy", "Seriály", "Složky").forEachIndexed { i, t ->
                 Tab(selected = vm.tab == i, onClick = { vm.tab = i }, text = { Text(t) })
             }
         }
@@ -234,6 +234,7 @@ fun MainPane(
                     PosterGrid(vm, items, empty = "Nic nenalezeno.")
                 }
                 vm.tab == 0 -> HomeTab(vm, onAddSource = onAddSource, onSettings = onSettings)
+                vm.tab == 3 -> FolderTab(vm)
                 else -> {
                     val shows = vm.tab == 2
                     val sortIdx = if (shows) vm.sortShows else vm.sortMovies

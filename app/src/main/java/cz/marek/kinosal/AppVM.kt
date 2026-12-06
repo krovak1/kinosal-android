@@ -96,6 +96,29 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var videoAspect by mutableStateOf(16f / 9f)
         private set
 
+    // záložka „Složky“ – procházení sdílených složek
+    var browseSourceId by mutableStateOf<String?>(null)
+    var browsePath by mutableStateOf("")
+
+    /** O složku výš; na nejvyšší úrovni zpět na seznam zdrojů. Vrací false, když už není kam. */
+    fun browseUp(): Boolean {
+        if (browseSourceId == null) return false
+        if (browsePath.isEmpty()) browseSourceId = null
+        else browsePath = browsePath.substringBeforeLast('/', "")
+        return true
+    }
+
+    suspend fun listFolder(src: SmbSource, rel: String): List<SmbPool.Entry> =
+        withContext(Dispatchers.IO) { safeCall { SmbPool.list(src, rel) } }
+
+    /** Přehrát video ze složky – když ještě není v knihovně (malé, nové…), přidá se a rozpozná při příštím skenu. */
+    fun playPath(src: SmbSource, rel: String, size: Long, mtime: Long, subs: List<String>) {
+        if (store.mediaByPath(src.id, rel) == null) store.upsertFile(src.id, rel, size, mtime, subs)
+        val m = store.mediaByPath(src.id, rel) ?: return
+        bump()
+        play(m.id)
+    }
+
     // hledání serverů v síti
     val discovery = NetDiscovery(app)
 
@@ -328,6 +351,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             stack.removeAt(stack.size - 1)
             return true
         }
+        if (tab == 3 && browseUp()) return true
         return false
     }
 

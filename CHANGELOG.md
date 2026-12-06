@@ -3,6 +3,12 @@
 
 
 
+
+## 1.4.0
+- Nová záložka **Složky**: procházení sdílených složek na Samba serverech (zdroje → složky → videa)
+  s velikostí a průběhem sledování; klepnutím na video se přehraje přímo, i když ještě není v knihovně;
+  Zpět vrací o složku výš
+
 ## 1.3.0
 - Přehrávání velkých souborů přes Wi-Fi: čtení ze Samby dopředu v několika blocích souběžně (dřív se video
   „pořád načítalo“), velikost bloku podle serveru, vyrovnávací paměť až 2 minuty
