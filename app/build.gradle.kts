@@ -73,6 +73,7 @@ dependencies {
     // Přehrávač: jádro VLC (LibVLC) – přehraje téměř vše (DTS, TrueHD, AVI…, titulky ASS) a čte přímo smb://
     implementation("org.videolan.android:libvlc-all:3.6.5")
     // jen čtení dat ze Samby (SmbDataSource pro místní server LocalStream)
+    implementation("androidx.media3:media3-common:1.5.0")
     implementation("androidx.media3:media3-datasource:1.5.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
