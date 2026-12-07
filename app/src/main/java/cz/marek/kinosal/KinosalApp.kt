@@ -13,7 +13,17 @@ import java.util.Locale
  * Zachytí každý pád aplikace a zapíše ho do filesDir/crash.txt (verze, zařízení, Android, výpis chyby).
  * Při dalším spuštění se aplikace otevře v nouzovém režimu a chybu ukáže (Kopírovat / Sdílet).
  */
-class KinosalApp : Application() {
+class KinosalApp : Application(), coil.ImageLoaderFactory {
+    /** Plakáty a fotky z TMDB se nemění → velká trvalá cache na disku, knihovna se načte hned i bez sítě. */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.20).build() }
+        .diskCache {
+            coil.disk.DiskCache.Builder().directory(cacheDir.resolve("obrazky")).maxSizeBytes(500L * 1024 * 1024).build()
+        }
+        .respectCacheHeaders(false)
+        .crossfade(true)
+        .build()
+
     override fun onCreate() {
         super.onCreate()
         val previous = Thread.getDefaultUncaughtExceptionHandler()

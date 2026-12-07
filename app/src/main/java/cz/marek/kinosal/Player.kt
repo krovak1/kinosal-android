@@ -38,6 +38,13 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +95,7 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
     var overlay by remember { mutableStateOf(true) }
     var touched by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showTracks by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -153,11 +161,77 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
             },
             modifier = Modifier.fillMaxSize(),
         )
-        // dotyk: klepnutí = ukázat/skrýt ovládání, dvojklepnutí vlevo/vpravo = −10/+30 s
-        Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-            overlay = !overlay
-            touched = System.currentTimeMillis()
-        })
+        // dotyk: klepnutí = ovládání, dvojklepnutí vlevo/vpravo = −10/+10 s, uprostřed = pauza;
+        // na celé obrazovce tažení nahoru/dolů: vlevo jas, vpravo hlasitost
+        var hint by remember { mutableStateOf<String?>(null) }
+        var hintAt by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(hintAt) { if (hint != null) { delay(900); hint = null } }
+        val activity = ctx as? android.app.Activity
+        val audio = remember { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+        Box(Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { overlay = !overlay; touched = System.currentTimeMillis() },
+                    onDoubleTap = { o ->
+                        val w = size.width
+                        when {
+                            o.x < w / 3f -> { vm.seekBy(-10_000); hint = "−10 s" }
+                            o.x > w * 2f / 3f -> { vm.seekBy(10_000); hint = "+10 s" }
+                            else -> { vm.togglePlay(); hint = if (vm.playing) "Pauza" else "Přehrát" }
+                        }
+                        hintAt = System.currentTimeMillis()
+                    },
+                )
+            }
+            .pointerInput(full) {
+                if (!full) return@pointerInput
+                var left = true
+                var acc = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { o -> left = o.x < size.width / 2f; acc = 0f },
+                    onVerticalDrag = { _, dy ->
+                        acc -= dy / size.height
+                        if (left && activity != null) {
+                            val lp = activity.window.attributes
+                            val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
+                            val v = (cur - dy / size.height).coerceIn(0.02f, 1f)
+                            lp.screenBrightness = v
+                            activity.window.attributes = lp
+                            hint = "Jas ${(v * 100).toInt()} %"
+                        } else if (!left) {
+                            val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                            if (kotlin.math.abs(acc) * max * 1.5f >= 1f) {
+                                val step = if (acc > 0) 1 else -1
+                                acc = 0f
+                                val v = (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) + step).coerceIn(0, max)
+                                audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0)
+                                hint = "Hlasitost $v / $max"
+                            }
+                        }
+                        hintAt = System.currentTimeMillis()
+                    },
+                )
+            })
+        hint?.let {
+            Text(it, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xAA000000)).padding(horizontal = 16.dp, vertical = 10.dp))
+        }
+
+        // odpočet dalšího dílu
+        val nu = vm.nextUp
+        if (nu != null && !vm.inPip) {
+            Column(Modifier.align(Alignment.BottomEnd).padding(12.dp).clip(RoundedCornerShape(10.dp))
+                .background(Color(0xE6000000)).padding(12.dp)) {
+                Text("Další díl za ${vm.countdown} s", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(vm.lib.mediaTitle(nu).second.ifBlank { vm.lib.mediaTitle(nu).first }, color = Color(0xFFBBBBBB),
+                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row {
+                    TextButton(onClick = { vm.playNextNow() }) { Text("Přehrát hned", color = Accent) }
+                    TextButton(onClick = { vm.cancelNext() }) { Text("Zrušit", color = Color.White) }
+                }
+            }
+        }
 
         if (vm.buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
@@ -251,6 +325,7 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
                     Text(fmtTime(dur), color = Color.White, fontSize = 11.sp)
                     if (hasNext) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
                     CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { showTracks = true }
+                    CtlBtn(Icons.Default.Tune, "Možnosti přehrávání") { showOptions = true }
                     CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { (ctx as? MainActivity)?.enterPip() }
                     if (full) CtlBtn(Icons.Default.FullscreenExit, "Zmenšit") { vm.minimize() }
                     else CtlBtn(Icons.Default.Fullscreen, "Celá obrazovka") { vm.expand() }
@@ -259,7 +334,77 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
         }
     }
     if (showTracks) TracksDialog(vm, onDismiss = { showTracks = false })
+    if (showOptions) OptionsDialog(vm, onDismiss = { showOptions = false })
 }
+
+// ======================================================================= rychlost, časovač, posun titulků, Chromecast
+@Composable
+fun OptionsDialog(vm: AppVM, onDismiss: () -> Unit) {
+    val p = vm.player ?: return
+    var speed by remember { mutableStateOf(p.rate) }
+    var spu by remember { mutableLongStateOf(p.spuDelayMs) }
+    var aud by remember { mutableLongStateOf(p.audioDelayMs) }
+    LaunchedEffect(Unit) { vm.startCastDiscovery() }
+    @Suppress("UNUSED_VARIABLE") val rv = vm.renderersVersion
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Možnosti přehrávání") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Sect("Rychlost")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->
+                        FilterChip(selected = speed == r, onClick = { speed = r; p.setSpeed(r) },
+                            label = { Text(if (r == 1f) "1×" else "${r}×".replace('.', ',')) })
+                    }
+                }
+                Sect("Časovač vypnutí")
+                val sleepLabel = when {
+                    vm.sleepAfterEpisode -> "po tomto dílu"
+                    vm.sleepUntil > 0 -> "za ${((vm.sleepUntil - System.currentTimeMillis()) / 60_000 + 1)} min"
+                    else -> "vypnuto"
+                }
+                Text("Nastaveno: $sleepLabel", fontSize = 12.sp, color = Dim)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(0 to "Vypnout", 15 to "15 min", 30 to "30 min", 60 to "1 h", -1 to "Po dílu").forEach { (m, n) ->
+                        AssistChip(onClick = { vm.setSleep(m); onDismiss() }, label = { Text(n) })
+                    }
+                }
+                Sect("Posun titulků: ${fmtDelay(spu)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(-500L to "−0,5 s", -100L to "−0,1", 100L to "+0,1", 500L to "+0,5 s").forEach { (d, n) ->
+                        AssistChip(onClick = { spu += d; p.setSpuDelay(spu) }, label = { Text(n) })
+                    }
+                    TextButton(onClick = { spu = 0; p.setSpuDelay(0) }) { Text("0") }
+                }
+                Sect("Posun zvuku: ${fmtDelay(aud)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(-500L to "−0,5 s", -100L to "−0,1", 100L to "+0,1", 500L to "+0,5 s").forEach { (d, n) ->
+                        AssistChip(onClick = { aud += d; p.setAudioDelay(aud) }, label = { Text(n) })
+                    }
+                    TextButton(onClick = { aud = 0; p.setAudioDelay(0) }) { Text("0") }
+                }
+                Sect("Přehrát v televizi (Chromecast)")
+                if (p.castingTo != null) {
+                    Text("Přehrává se na: ${p.castingTo}", fontSize = 13.sp)
+                    TextButton(onClick = { p.castTo(null); vm.message = "Přehrávání zpět v telefonu"; onDismiss() }) { Text("Zpět do telefonu") }
+                }
+                val list = p.renderers.toList()
+                if (list.isEmpty()) Text("Hledám zařízení v síti…", fontSize = 12.sp, color = Dim)
+                list.forEach { r ->
+                    TextButton(onClick = { p.castTo(r); vm.message = "Posílám do: ${r.displayName}"; onDismiss() },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text("📺 " + (r.displayName ?: r.name), modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Hotovo") } },
+    )
+}
+
+private fun fmtDelay(ms: Long): String = if (ms == 0L) "0 s" else
+    (if (ms > 0) "+" else "−") + "%.1f s".format(kotlin.math.abs(ms) / 1000.0).replace('.', ',')
 
 @Composable
 private fun BigBtn(icon: ImageVector, desc: String, small: Boolean, main: Boolean = false, onClick: () -> Unit) {

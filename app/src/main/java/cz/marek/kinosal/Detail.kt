@@ -185,6 +185,7 @@ fun MovieDetail(vm: AppVM, mediaId: Long) {
                 }
                 OutlinedButton(onClick = { edit = true }) { Icon(Icons.Default.Edit, null); Text("Upravit") }
                 OutlinedButton(onClick = { fix = true }) { Text("Opravit shodu") }
+                store_m(vm, sel)?.let { f -> DownloadButton(vm, f) }
                 IconButton(onClick = { vm.refreshMeta(Screen.Movie(mediaId)) }) { Icon(Icons.Default.Refresh, "Znovu stáhnout metadata", tint = Dim) }
             }
         }
@@ -309,6 +310,12 @@ fun SeriesDetail(vm: AppVM, showKey: String) {
                         vm.setWatched(listOf(e.id), !watched); menuFor = null
                     }
                     MenuRow("✎  Upravit díl…") { editEp = e; menuFor = null }
+                    val dl = vm.downloading[e.id]
+                    when {
+                        dl != null -> MenuRow("✕  Zrušit stahování (${(dl * 100).toInt()} %)") { vm.cancelDownload(e); menuFor = null }
+                        vm.isDownloaded(e) -> MenuRow("🗑  Smazat stažený díl z telefonu") { vm.deleteDownload(e); menuFor = null }
+                        else -> MenuRow("⬇  Stáhnout do telefonu") { vm.download(e); menuFor = null }
+                    }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     Sect("Celý seriál")
                     MenuRow("✎  Upravit metadata seriálu…") { editShow = true; menuFor = null }
@@ -494,3 +501,18 @@ fun PersonScreen(vm: AppVM, s: Screen.Person) {
 
 @Composable
 fun Spacer8() = Spacer(Modifier.height(8.dp))
+
+
+private fun store_m(vm: AppVM, id: Long?): MediaFile? = vm.store.media(id)
+
+/** Stáhnout do telefonu / průběh stahování / smazat stažené. */
+@Composable
+fun DownloadButton(vm: AppVM, m: MediaFile) {
+    @Suppress("UNUSED_VARIABLE") val v = vm.version
+    val dl = vm.downloading[m.id]
+    when {
+        dl != null -> OutlinedButton(onClick = { vm.cancelDownload(m) }) { Text("Stahuji ${(dl * 100).toInt()} % ✕") }
+        vm.isDownloaded(m) -> OutlinedButton(onClick = { vm.deleteDownload(m) }) { Text("✓ V telefonu (smazat)") }
+        else -> OutlinedButton(onClick = { vm.download(m) }) { Text("⬇ Stáhnout") }
+    }
+}

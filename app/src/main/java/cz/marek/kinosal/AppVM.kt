@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -97,8 +98,51 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** Cache výpisů složek (paměť + disk) – Složky se otevřou hned, server se dotáže na pozadí. */
+    private val folderCache = object : LinkedHashMap<String, List<SmbPool.Entry>>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<SmbPool.Entry>>?) = size > 400
+    }
+    private val folderCacheFile get() = java.io.File(getApplication<Application>().cacheDir, "folders.json")
+    private var folderCacheLoaded = false
+
+    private fun loadFolderCache() {
+        if (folderCacheLoaded) return
+        folderCacheLoaded = true
+        try {
+            val o = org.json.JSONObject(folderCacheFile.readText())
+            o.keys().forEach { k ->
+                val a = o.getJSONArray(k)
+                folderCache[k] = (0 until a.length()).map { i ->
+                    val e = a.getJSONArray(i)
+                    SmbPool.Entry(e.getString(0), e.getInt(1) == 1, e.getLong(2), e.getLong(3))
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun saveFolderCache() {
+        try {
+            val o = org.json.JSONObject()
+            synchronized(folderCache) {
+                folderCache.forEach { (k, v) ->
+                    o.put(k, org.json.JSONArray(v.map { org.json.JSONArray().put(it.name).put(if (it.isDir) 1 else 0).put(it.size).put(it.mtime) }))
+                }
+            }
+            folderCacheFile.writeText(o.toString())
+        } catch (_: Exception) {}
+    }
+
+    suspend fun cachedFolder(src: SmbSource, rel: String): List<SmbPool.Entry>? = withContext(Dispatchers.IO) {
+        synchronized(folderCache) { loadFolderCache(); folderCache["${src.id}|$rel"] }
+    }
+
     suspend fun listFolder(src: SmbSource, rel: String): List<SmbPool.Entry> =
-        withContext(Dispatchers.IO) { safeCall { SmbPool.list(src, rel) } }
+        withContext(Dispatchers.IO) {
+            val r = safeCall { SmbPool.list(src, rel) }
+            synchronized(folderCache) { folderCache["${src.id}|$rel"] = r }
+            saveFolderCache()
+            r
+        }
 
     /** Přehrát video ze složky – když ještě není v knihovně (malé, nové…), přidá se a rozpozná při příštím skenu. */
     fun playPath(src: SmbSource, rel: String, size: Long, mtime: Long, subs: List<String>) {
@@ -132,6 +176,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        Downloads.init(app)
         // metadata z disku do paměti na pozadí → první zobrazení knihovny se neseká
         bg.launch(Dispatchers.IO) {
             try { store.warmMeta() } catch (_: Exception) {}
@@ -149,11 +194,50 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (!safeMode) {
             viewModelScope.launch(guard) {
                 if (store.sources().isNotEmpty()) {
+                    wakeServers()
                     scan()
                     checkServerIps()
                 } else if (store.autoDiscover) {
                     discover()
                 }
+            }
+        }
+    }
+
+    // ============================================================ probuzení NAS a společný průběh s PC
+    var syncStatus by mutableStateOf<String?>(null)
+        private set
+    @Volatile private var syncing = false
+
+    /** Wake-on-LAN pro zdroje s vyplněnou MAC adresou. */
+    fun wakeServers() {
+        val srcs = store.sources().filter { it.mac.isNotBlank() }
+        if (srcs.isEmpty()) return
+        bg.launch(Dispatchers.IO) { srcs.forEach { WakeOnLan.send(it.mac, it.host) } }
+    }
+
+    /** Sloučí průběh sledování se souborem na serveru (sdíleno s PC verzí i dalšími zařízeními). */
+    fun syncNow(manual: Boolean = false) {
+        if ((!store.syncProgress && !manual) || syncing) return
+        syncing = true
+        bg.launch(Dispatchers.IO) {
+            var taken = 0
+            val failed = mutableListOf<String>()
+            try {
+                store.sources().forEach { s ->
+                    val r = try { SyncFile.syncSource(store, s) } catch (_: Exception) { null }
+                    if (r == null) failed += s.name else taken += r
+                }
+            } finally { syncing = false }
+            ui {
+                val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale("cs", "CZ")).format(java.util.Date())
+                syncStatus = when {
+                    failed.isNotEmpty() -> "Nelze číst ani zapsat na: ${failed.joinToString()} (zkontrolujte právo zápisu)"
+                    taken > 0 -> "$t – převzato z jiných zařízení: $taken"
+                    else -> "$t – vše sladěno"
+                }
+                if (taken > 0) bump()
+                if (manual) message = syncStatus
             }
         }
     }
@@ -269,6 +353,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 scanStatus = if (parts.isEmpty()) "Knihovna je aktuální" else "Hotovo – " + parts.joinToString(", ")
                 if (sc.errors.isNotEmpty()) message = "⚠ " + sc.errors.distinct().take(3).joinToString("\n")
                 bump()
+                syncNow()
             }
         }
     }
@@ -571,8 +656,133 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private fun onEnded() {
         val m = current ?: return
         store.setProgress(m.id, 0, player?.length?.takeIf { it > 0 } ?: 0, true)
+        bump()
+        if (sleepAfterEpisode) {           // časovač vypnutí „po tomto dílu“
+            sleepAfterEpisode = false
+            sleepUntil = 0L
+            closePlayer()
+            return
+        }
         val next = if (store.autoplayNext) store.nextEpisode(m.id) else null
-        if (next != null) play(next.id, 0) else closePlayer()
+        when {
+            next == null -> closePlayer()
+            store.nextCountdown <= 0 -> play(next.id, 0)
+            else -> {
+                nextUp = next
+                countdown = store.nextCountdown
+                countdownJob?.cancel()
+                countdownJob = viewModelScope.launch(guard) {
+                    while (countdown > 0) { delay(1000); countdown-- }
+                    val n = nextUp
+                    nextUp = null
+                    if (n != null) play(n.id, 0)
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- odpočet dalšího dílu
+    var nextUp by mutableStateOf<MediaFile?>(null)
+        private set
+    var countdown by mutableIntStateOf(0)
+        private set
+    private var countdownJob: Job? = null
+
+    fun playNextNow() {
+        countdownJob?.cancel()
+        val n = nextUp ?: return
+        nextUp = null
+        play(n.id, 0)
+    }
+
+    fun cancelNext() {
+        countdownJob?.cancel()
+        nextUp = null
+        closePlayer()
+    }
+
+    // ---------------------------------------------------------------- časovač vypnutí
+    var sleepUntil by mutableLongStateOf(0L)
+        private set
+    var sleepAfterEpisode by mutableStateOf(false)
+        private set
+    private var sleepJob: Job? = null
+
+    /** [minutes] = 0 vypnout, -1 = po tomto dílu. */
+    fun setSleep(minutes: Int) {
+        sleepJob?.cancel()
+        sleepAfterEpisode = minutes == -1
+        sleepUntil = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        if (minutes > 0) sleepJob = viewModelScope.launch(guard) {
+            delay(minutes * 60_000L)
+            sleepUntil = 0L
+            pauseAndSave()
+            message = "Časovač vypnutí: přehrávání pozastaveno"
+        }
+        message = when {
+            minutes > 0 -> "Přehrávání se zastaví za $minutes min"
+            minutes == -1 -> "Přehrávání se zastaví po tomto dílu"
+            else -> "Časovač vypnutí zrušen"
+        }
+    }
+
+    // ---------------------------------------------------------------- Chromecast
+    var renderersVersion by mutableIntStateOf(0)
+        private set
+
+    fun startCastDiscovery() {
+        val p = player ?: return
+        p.onRenderersChanged = { renderersVersion++ }
+        p.startRendererDiscovery()
+    }
+
+    // ---------------------------------------------------------------- stahování do telefonu
+    /** id média → podíl staženo (0..1); přítomnost = právě se stahuje. */
+    val downloading = androidx.compose.runtime.mutableStateMapOf<Long, Float>()
+    private val cancelDownload = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    fun isDownloaded(m: MediaFile) = Downloads.file(store, m.sourceId, m.relPath) != null
+
+    fun download(m: MediaFile) {
+        if (m.id in downloading) return
+        if (m.size > 0 && Downloads.freeSpace() < m.size + 200L * 1024 * 1024) {
+            message = "V telefonu není dost místa (potřeba ${m.size / 1_048_576} MB)"
+            return
+        }
+        downloading[m.id] = 0f
+        cancelDownload.remove(m.id)
+        bg.launch(Dispatchers.IO) {
+            var ok = false
+            var err: String? = null
+            for (attempt in 1..5) {          // výpadek spojení → navázat (soubor .part se nemaže)
+                try {
+                    ok = Downloads.download(store, m.sourceId, m.relPath, m.size,
+                        progress = { d, t -> ui { if (m.id in downloading) downloading[m.id] = if (t > 0) d.toFloat() / t else 0f } },
+                        cancelled = { m.id in cancelDownload })
+                    if (ok || m.id in cancelDownload) break
+                } catch (e: Exception) { err = describeError(e) }
+                delay(3000)
+            }
+            ui {
+                downloading.remove(m.id)
+                message = when {
+                    ok -> "Staženo do telefonu: ${lib.mediaTitle(m).first}"
+                    m.id in cancelDownload -> "Stahování zrušeno"
+                    else -> "Stahování se nepodařilo" + (err?.let { ": $it" } ?: "")
+                }
+                bump()
+            }
+        }
+    }
+
+    fun cancelDownload(m: MediaFile) {
+        cancelDownload += m.id
+        Downloads.delete(m.sourceId, m.relPath)
+    }
+
+    fun deleteDownload(m: MediaFile) {
+        Downloads.delete(m.sourceId, m.relPath)
+        message = "Stažený soubor smazán"
         bump()
     }
 
@@ -619,6 +829,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun closePlayer() {
+        countdownJob?.cancel()
+        nextUp = null
         saveProgress()
         player?.stop()
         current = null
@@ -626,12 +838,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         buffering = false
         playerMode = "hidden"
         bump()
+        syncNow()
     }
 
     fun pauseAndSave() {
         player?.pause()
         saveProgress()
         bg.launch(Dispatchers.IO) { try { store.save() } catch (_: Exception) {} }
+        syncNow()
     }
 
     override fun onCleared() {

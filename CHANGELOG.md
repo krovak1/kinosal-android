@@ -1,5 +1,16 @@
 # Změny
 
+## 1.6.0
+- **Společný průběh s PC verzí**: rozkoukané a zhlédnuté se sdílí přes soubor `.kinosal-sync.json` na serveru
+  (Nastavení → Společný průběh s PC verzí, tlačítko Sladit teď)
+- **Stažení do telefonu** (film v detailu, díl v nabídce po podržení) – přehraje se bez sítě, přerušené stahování pokračuje
+- **Gesta v přehrávači**: dvojklepnutí vlevo/vpravo −10/+10 s, uprostřed pauza; na celé obrazovce tažením jas (vlevo) a hlasitost (vpravo)
+- **Možnosti přehrávání**: rychlost 0,5–2×, časovač vypnutí (15/30/60 min, po dílu), posun titulků a zvuku, Chromecast
+- **Další díl s odpočtem** (Přehrát hned / Zrušit), délka v Nastavení
+- **Cache**: plakáty až 500 MB na disku (knihovna hned i bez sítě), Složky se otevřou okamžitě z posledního výpisu
+- Nastavitelná vyrovnávací paměť přehrávače (1–10 s)
+- **Probuzení NAS** (Wake-on-LAN) – MAC adresa u zdroje
+
 ## 1.5.0
 - **Nový přehrávač: jádro VLC** (místo ExoPlayeru) – přehraje téměř všechny formáty (DTS, TrueHD, AVI,
   starší kodeky), stylované titulky ASS/SSA, české titulky ve Windows-1250

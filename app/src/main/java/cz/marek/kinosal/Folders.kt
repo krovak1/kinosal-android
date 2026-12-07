@@ -77,12 +77,14 @@ fun FolderTab(vm: AppVM) {
     var entries by remember(src.id, path) { mutableStateOf<List<SmbPool.Entry>?>(null) }
     var error by remember(src.id, path) { mutableStateOf<String?>(null) }
     LaunchedEffect(src.id, path, reload) {
-        entries = null
+        // naposledy načtený obsah ukázat hned, aktuální výpis ze serveru jen na pozadí doplnit
+        val cached = vm.cachedFolder(src, path)
+        entries = cached
         error = null
         try {
             entries = vm.listFolder(src, path)
         } catch (e: Exception) {
-            error = e.message ?: e.javaClass.simpleName
+            if (cached == null) error = e.message ?: e.javaClass.simpleName
         }
     }
 

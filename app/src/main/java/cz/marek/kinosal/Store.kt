@@ -56,6 +56,19 @@ class Store(context: Context) {
         get() = prefs.getInt("min_size_mb", 30)
         set(v) = prefs.edit().putInt("min_size_mb", v).apply()
 
+    /** Společný průběh sledování s PC verzí (soubor .kinosal-sync.json na serveru). */
+    var syncProgress: Boolean
+        get() = prefs.getBoolean("sync_progress", true)
+        set(v) = prefs.edit().putBoolean("sync_progress", v).apply()
+    /** Vyrovnávací paměť přehrávače v sekundách (delší = méně sekání na slabé Wi-Fi). */
+    var bufferSec: Int
+        get() = prefs.getInt("buffer_sec", 3)
+        set(v) = prefs.edit().putInt("buffer_sec", v).apply()
+    /** Odpočet před dalším dílem (s). */
+    var nextCountdown: Int
+        get() = prefs.getInt("next_countdown", 10)
+        set(v) = prefs.edit().putInt("next_countdown", v).apply()
+
     var autoDiscover: Boolean
         get() = prefs.getBoolean("auto_discover", true)
         set(v) = prefs.edit().putBoolean("auto_discover", v).apply()
@@ -241,6 +254,12 @@ class Store(context: Context) {
             val d = progress[id]?.duration ?: 0
             progress[id] = Progress(0, d, watched, System.currentTimeMillis())
         }
+        dirty = true
+    }
+
+    /** Převzetí průběhu z jiného zařízení (se zachovaným časem změny). */
+    fun putProgress(id: Long, p: Progress) = synchronized(lock) {
+        progress[id] = p
         dirty = true
     }
 

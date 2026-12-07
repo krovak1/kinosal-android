@@ -165,7 +165,9 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     init {
         mp.setEventListener { ev ->
             when (ev.type) {
-                MediaPlayer.Event.Playing -> { if (!started) log("hraje (přímo=$direct)"); started = true; cb.onPlaying(true); cb.onBuffering(false) }
+                MediaPlayer.Event.Playing -> {
+                    if (pendingSeek >= 0) { val ps = pendingSeek; pendingSeek = -1; try { mp.setTime(ps) } catch (_: Throwable) {} }
+                    if (!started) log("hraje (přímo=$direct)"); started = true; cb.onPlaying(true); cb.onBuffering(false) }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> cb.onPlaying(false)
                 MediaPlayer.Event.Buffering -> cb.onBuffering(ev.buffering < 100f)
                 MediaPlayer.Event.EndReached -> {
@@ -260,10 +262,13 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         autoSubsDone = false
         lastTime = startMs
         cb.onBuffering(true)
-        val url = if (direct) smbUrl(s, rel) else LocalStream.url(store, s.id, rel)
+        val local = Downloads.file(store, s.id, rel)
+        if (local != null) direct = false
+        val url = if (local != null) Uri.fromFile(local).toString() else if (direct) smbUrl(s, rel) else LocalStream.url(store, s.id, rel)
         val media = Media(lib, Uri.parse(url))
+        media.addOption(":network-caching=${store.bufferSec.coerceIn(1, 30) * 1000}")
         media.setHWDecoderEnabled(true, false)
-        if (direct && s.user.isNotBlank()) {
+        if (local == null && direct && s.user.isNotBlank()) {
             media.addOption(":smb-user=${s.user.trim()}")
             media.addOption(":smb-pwd=${s.password}")
             if (s.domain.isNotBlank()) media.addOption(":smb-domain=${s.domain.trim()}")
@@ -276,6 +281,8 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         }
         mp.setMedia(media)
         media.release()
+        try { mp.setRate(rate) } catch (_: Throwable) {}
+        try { mp.setSpuDelay(spuDelayMs * 1000); mp.setAudioDelay(audioDelayMs * 1000) } catch (_: Throwable) {}
         if (layout != null) mp.play() else pendingPlay = true
     }
 
@@ -293,6 +300,64 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     fun pause() = try { mp.pause() } catch (_: Throwable) {}
     fun resume() = try { mp.play() } catch (_: Throwable) {}
     fun stop() { pendingPlay = false; try { mp.stop() } catch (_: Throwable) {} }
+
+    // ---------------------------------------------------------------- rychlost, posun titulků/zvuku
+    var rate = 1f
+        private set
+    var spuDelayMs = 0L
+        private set
+    var audioDelayMs = 0L
+        private set
+    fun setSpeed(r: Float) { rate = r; try { mp.setRate(r) } catch (_: Throwable) {} }
+    fun setSpuDelay(ms: Long) { spuDelayMs = ms; try { mp.setSpuDelay(ms * 1000) } catch (_: Throwable) {} }
+    fun setAudioDelay(ms: Long) { audioDelayMs = ms; try { mp.setAudioDelay(ms * 1000) } catch (_: Throwable) {} }
+
+    // ---------------------------------------------------------------- Chromecast (vyhledání zařízení v síti)
+    private var discoverers = listOf<org.videolan.libvlc.RendererDiscoverer>()
+    val renderers = mutableListOf<org.videolan.libvlc.RendererItem>()
+    var castingTo: String? = null
+        private set
+    var onRenderersChanged: (() -> Unit)? = null
+    private var pendingSeek = -1L
+
+    fun startRendererDiscovery() {
+        if (discoverers.isNotEmpty()) return
+        discoverers = try {
+            org.videolan.libvlc.RendererDiscoverer.list(lib).mapNotNull { d ->
+                try {
+                    org.videolan.libvlc.RendererDiscoverer(lib, d.name).apply {
+                        setEventListener { ev ->
+                            val item = ev.item ?: return@setEventListener
+                            when (ev.type) {
+                                org.videolan.libvlc.RendererDiscoverer.Event.ItemAdded ->
+                                    if (renderers.none { it.name == item.name }) renderers += item
+                                org.videolan.libvlc.RendererDiscoverer.Event.ItemDeleted ->
+                                    renderers.removeAll { it.name == item.name }
+                            }
+                            onRenderersChanged?.invoke()
+                        }
+                        start()
+                    }
+                } catch (_: Throwable) { null }
+            }
+        } catch (_: Throwable) { emptyList() }
+    }
+
+    fun stopRendererDiscovery() {
+        discoverers.forEach { try { it.stop(); it.release() } catch (_: Throwable) {} }
+        discoverers = emptyList()
+    }
+
+    /** Přepnout výstup na zařízení (null = zpět do telefonu); přehrávání pokračuje od stejného místa. */
+    fun castTo(item: org.videolan.libvlc.RendererItem?) {
+        val t = time
+        try { mp.setRenderer(item) } catch (_: Throwable) {}
+        castingTo = item?.displayName
+        if (mp.media != null) {
+            pendingSeek = t
+            try { mp.stop(); mp.play() } catch (_: Throwable) {}
+        }
+    }
 
     data class Track(val id: Int, val name: String)
 
@@ -314,6 +379,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
     } catch (_: Throwable) { null }
 
     fun release() {
+        stopRendererDiscovery()
         try { mp.setEventListener(null) } catch (_: Throwable) {}
         try { mp.stop() } catch (_: Throwable) {}
         try { mp.detachViews() } catch (_: Throwable) {}

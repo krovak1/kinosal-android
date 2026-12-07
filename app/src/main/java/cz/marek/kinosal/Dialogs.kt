@@ -145,6 +145,39 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 Text("Automaticky přehrát další díl", modifier = Modifier.weight(1f))
                 Switch(checked = autoplay, onCheckedChange = { autoplay = it; vm.store.autoplayNext = it })
             }
+            var countdown by remember { mutableIntStateOf(vm.store.nextCountdown) }
+            Text("Odpočet před dalším dílem", fontSize = 13.sp, color = Dim)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Hned", 5 to "5 s", 10 to "10 s", 15 to "15 s").forEach { (v, n) ->
+                    FilterChip(selected = countdown == v, onClick = { countdown = v; vm.store.nextCountdown = v }, label = { Text(n) })
+                }
+            }
+            var buffer by remember { mutableIntStateOf(vm.store.bufferSec) }
+            Text("Vyrovnávací paměť (delší = méně sekání na slabé Wi-Fi, kratší = rychlejší start)", fontSize = 13.sp, color = Dim)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1, 3, 5, 10).forEach { v ->
+                    FilterChip(selected = buffer == v, onClick = { buffer = v; vm.store.bufferSec = v }, label = { Text("$v s") })
+                }
+            }
+
+            Sect("Společný průběh s PC verzí")
+            var sync by remember { mutableStateOf(vm.store.syncProgress) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sdílet rozkoukané a zhlédnuté (soubor .kinosal-sync.json na serveru)", modifier = Modifier.weight(1f))
+                Switch(checked = sync, onCheckedChange = { sync = it; vm.store.syncProgress = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }
+                vm.syncStatus?.let { Text(it, fontSize = 12.sp, color = Dim) }
+            }
+
+            Sect("Stažené do telefonu")
+            var dlSize by remember { mutableStateOf(Downloads.totalSize()) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Zabírají %.1f GB · volno %.1f GB".format(dlSize / 1e9, Downloads.freeSpace() / 1e9),
+                    modifier = Modifier.weight(1f), fontSize = 13.sp)
+                TextButton(onClick = { Downloads.deleteAll(); dlSize = 0; vm.bump() }) { Text("Smazat vše") }
+            }
             OutlinedTextField(value = minSize, onValueChange = { minSize = it.filter { c -> c.isDigit() }.take(5) },
                 singleLine = true, label = { Text("Ignorovat soubory menší než (MB)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(260.dp))
@@ -186,6 +219,7 @@ fun SourceDialog(vm: AppVM, src: SmbSource?, onDismiss: () -> Unit) {
     var user by remember { mutableStateOf(src?.user ?: "") }
     var pass by remember { mutableStateOf(src?.password ?: "") }
     var domain by remember { mutableStateOf(src?.domain ?: "") }
+    var mac by remember { mutableStateOf(src?.mac ?: "") }
     var serverName by remember { mutableStateOf(src?.serverName ?: "") }
     var status by remember { mutableStateOf("") }
     var searchNet by remember { mutableStateOf(false) }
@@ -205,7 +239,7 @@ fun SourceDialog(vm: AppVM, src: SmbSource?, onDismiss: () -> Unit) {
     }
 
     fun build() = SmbSource(src?.id ?: "", name.trim().ifBlank { "$host/$share" }, host.trim(), share.trim(),
-        folder.trim(), user.trim(), pass, domain.trim(), serverName = serverName)
+        folder.trim(), user.trim(), pass, domain.trim(), serverName = serverName, mac = mac.trim())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -224,6 +258,8 @@ fun SourceDialog(vm: AppVM, src: SmbSource?, onDismiss: () -> Unit) {
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(domain, { domain = it }, label = { Text("Doména (většinou nepovinné)") }, singleLine = true)
+                OutlinedTextField(mac, { mac = it }, label = { Text("MAC pro probuzení NAS (nepovinné)") },
+                    placeholder = { Text("např. 00:11:32:AB:CD:EF") }, singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
                         status = "Připojuji…"

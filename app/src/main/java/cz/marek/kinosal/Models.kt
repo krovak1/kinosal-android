@@ -15,19 +15,20 @@ data class SmbSource(
     val password: String = "",
     val domain: String = "",
     val serverName: String = "",          // jméno z mDNS/NetBIOS – podle něj se dohledá změněná IP
+    val mac: String = "",                 // MAC adresa serveru pro probuzení (Wake-on-LAN)
 ) {
     fun display(): String = "smb://" + listOf(host, share, path.trim('/', '\\')).filter { it.isNotEmpty() }.joinToString("/")
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("host", host).put("share", share).put("path", path)
-        .put("user", user).put("password", password).put("domain", domain).put("sname", serverName)
+        .put("user", user).put("password", password).put("domain", domain).put("sname", serverName).put("mac", mac)
 
     companion object {
         fun fromJson(o: JSONObject) = SmbSource(
             id = o.optString("id"), name = o.optString("name"), host = o.optString("host"),
             share = o.optString("share"), path = o.optString("path"), user = o.optString("user"),
             password = o.optString("password"), domain = o.optString("domain"),
-            serverName = o.optString("sname"),
+            serverName = o.optString("sname"), mac = o.optString("mac"),
         )
     }
 }
