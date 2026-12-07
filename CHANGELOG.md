@@ -1,5 +1,9 @@
 # Změny
 
+## 1.6.1
+- Video vyplní celé okno nahoře (VLC dřív drželo malý obraz uprostřed); okno má tvar videa, širokoúhlý film = bez černých pruhů
+- Možnosti přehrávání → Obraz: Celé video / Vyplnit plochu (ořízne okraje, hodí se na celé obrazovce)
+
 ## 1.6.0
 - **Společný průběh s PC verzí**: rozkoukané a zhlédnuté se sdílí přes soubor `.kinosal-sync.json` na serveru
   (Nastavení → Společný průběh s PC verzí, tlačítko Sladit teď)

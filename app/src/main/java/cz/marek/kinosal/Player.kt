@@ -359,6 +359,14 @@ fun OptionsDialog(vm: AppVM, onDismiss: () -> Unit) {
                             label = { Text(if (r == 1f) "1×" else "${r}×".replace('.', ',')) })
                     }
                 }
+                Sect("Obraz")
+                var fill by remember { mutableStateOf(p.fill) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = !fill, onClick = { fill = false; p.fill = false; vm.store.videoFill = false },
+                        label = { Text("Celé video") })
+                    FilterChip(selected = fill, onClick = { fill = true; p.fill = true; vm.store.videoFill = true },
+                        label = { Text("Vyplnit plochu") })
+                }
                 Sect("Časovač vypnutí")
                 val sleepLabel = when {
                     vm.sleepAfterEpisode -> "po tomto dílu"

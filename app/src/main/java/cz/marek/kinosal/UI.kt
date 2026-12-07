@@ -124,7 +124,7 @@ fun App(vm: AppVM) {
                                 onAddSource = { addSource = true })
                             VerticalDivider(color = Surface2)
                             Column(Modifier.weight(1f).fillMaxHeight()) {
-                                if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(topAspect(vm)))
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                     if (top == null) WidePlaceholder() else ScreenContent(vm, top)
                                 }
@@ -133,7 +133,7 @@ fun App(vm: AppVM) {
                     } else {
                         // telefon na výšku: video nahoře přes celou šířku, pod ním všechny informace
                         Column(Modifier.fillMaxSize()) {
-                            if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(topAspect(vm)))
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 if (top == null) {
                                     MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
@@ -565,4 +565,11 @@ fun CompactSearch(value: String, onChange: (String) -> Unit, modifier: Modifier 
             }
         },
     )
+}
+
+
+/** Okno nahoře má tvar videa (širokoúhlý film = nižší okno bez černých pruhů). */
+fun topAspect(vm: AppVM): Float {
+    val a = vm.videoAspect
+    return if (a.isNaN() || a <= 0f) 16f / 9f else a.coerceIn(4f / 3f, 2.4f)
 }

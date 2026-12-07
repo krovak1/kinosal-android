@@ -187,7 +187,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
                     else cb.onError("VLC: soubor nelze přehrát (chyba otevření nebo čtení)")
                 }
                 MediaPlayer.Event.TimeChanged -> lastTime = ev.timeChanged
-                MediaPlayer.Event.Vout -> updateAspect()
+                MediaPlayer.Event.Vout -> { updateAspect(); refreshSurface() }
                 MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESSelected -> {
                     updateAspect()
                     if (!autoSubsDone && (mp.audioTracksCount > 0)) {
@@ -228,14 +228,37 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         try { if (layout != null) mp.detachViews() } catch (_: Throwable) {}
         layout = v
         try { mp.attachViews(v, null, true, false) } catch (_: Throwable) {}
+        applyScale()
+        // VLC jinak drží velikost obrazu z okamžiku připojení (malé video uprostřed) → přepočítat při každé změně
+        v.addOnLayoutChangeListener(relayout)
         if (pendingPlay) {
             pendingPlay = false
             mp.play()
         }
     }
 
+    private val relayout = android.view.View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
+        if (r - l != orr - ol || b - t != ob - ot) refreshSurface()
+    }
+
+    private fun refreshSurface() {
+        try { mp.updateVideoSurfaces() } catch (_: Throwable) {}
+        applyScale()
+    }
+
+    /** true = vyplnit celou plochu (ořízne okraje), false = celé video (případně s pruhy). */
+    var fill = false
+        set(v) { field = v; applyScale() }
+
+    private fun applyScale() {
+        try {
+            mp.setVideoScale(if (fill) MediaPlayer.ScaleType.SURFACE_FIT_SCREEN else MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+        } catch (_: Throwable) {}
+    }
+
     fun detach(v: VLCVideoLayout) {
         if (layout !== v) return
+        v.removeOnLayoutChangeListener(relayout)
         try { mp.detachViews() } catch (_: Throwable) {}
         layout = null
     }

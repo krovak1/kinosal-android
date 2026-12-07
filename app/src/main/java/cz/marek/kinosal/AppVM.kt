@@ -587,6 +587,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             override fun onAspect(aspect: Float) { videoAspect = aspect }
             override fun onTracks() { tracksVersion++ }
         })
+        p.fill = store.videoFill
         player = p
         return p
     }
