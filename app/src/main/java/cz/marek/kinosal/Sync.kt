@@ -21,7 +21,11 @@ object SyncFile {
 
     private fun read(s: SmbSource): JSONObject? = try {
         SmbPool.openRead(s, NAME).use { f -> JSONObject(f.inputStream.readBytes().toString(Charsets.UTF_8)) }
-    } catch (_: Exception) { null }
+    } catch (e: Exception) {
+        if (SmbPool.isConnectionError(e)) SmbPool.reset()      // mrtvé spojení nenechat v zásobě pro Složky
+        android.util.Log.i("Kinosal", "sync čtení ${s.name}: ${e.javaClass.simpleName} ${e.message}")
+        null
+    }
 
     private fun write(s: SmbSource, o: JSONObject): Boolean = try {
         SmbPool.share(s).openFile(SmbPool.fullPath(s, NAME),
@@ -30,7 +34,11 @@ object SyncFile {
             f.outputStream.use { it.write(o.toString().toByteArray(Charsets.UTF_8)) }
         }
         true
-    } catch (_: Exception) { false }
+    } catch (e: Exception) {
+        if (SmbPool.isConnectionError(e)) SmbPool.reset()
+        android.util.Log.i("Kinosal", "sync zápis ${s.name}: ${e.javaClass.simpleName} ${e.message}")
+        false
+    }
 
     /** Vrátí počet položek převzatých z ostatních zařízení, nebo null když soubor nejde ani číst ani zapsat. */
     fun syncSource(store: Store, s: SmbSource): Int? {

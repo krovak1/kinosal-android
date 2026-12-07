@@ -138,7 +138,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     suspend fun listFolder(src: SmbSource, rel: String): List<SmbPool.Entry> =
         withContext(Dispatchers.IO) {
-            val r = safeCall { SmbPool.list(src, rel) }
+            val t0 = System.currentTimeMillis()
+            val r = try { safeCall { SmbPool.list(src, rel) } } catch (e: Exception) {
+                android.util.Log.i("Kinosal", "výpis '$rel' selhal po ${System.currentTimeMillis() - t0} ms: ${e.message}")
+                throw e
+            }
+            android.util.Log.i("Kinosal", "výpis '$rel': ${r.size} položek za ${System.currentTimeMillis() - t0} ms")
             synchronized(folderCache) { folderCache["${src.id}|$rel"] = r }
             saveFolderCache()
             r

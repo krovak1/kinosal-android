@@ -35,7 +35,7 @@ object SmbPool {
     private fun client(): SMBClient = clientRef ?: SMBClient(
         SmbConfig.builder()
             .withSecurityProvider(BCSecurityProvider())
-            .withTimeout(30, TimeUnit.SECONDS)
+            .withTimeout(15, TimeUnit.SECONDS)
             .withSoTimeout(60, TimeUnit.SECONDS)
             .withMultiProtocolNegotiate(true)
             .build()

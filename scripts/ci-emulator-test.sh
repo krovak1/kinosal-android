@@ -46,9 +46,9 @@ showctl() {   # $1 = název kroku (výpis do shots/$1.xml)
     if [ -z "$XY" ]; then local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); XY="$((W / 2)) $((W * 9 / 32 + 90))"; fi
     local X Y; read X Y <<< "$XY"
     if python3 scripts/ci_ui.py texts "shots/$step.xml" | grep -q "Přehrát / pauza"; then
-        adb shell input tap $X $Y; sleep 0.4
+        adb shell input tap $X $Y; sleep 1      # pauza delší než dvojklepnutí (to přetáčí / pozastaví)
     fi
-    adb shell input tap $X $Y; sleep 0.5
+    adb shell input tap $X $Y; sleep 1
     ctldump "$step"
     note "Obrazovka: $step" "$(python3 scripts/ci_ui.py texts "shots/$step.xml")"
 }
@@ -143,7 +143,7 @@ showctl "11d2"; tap "+30 s" "11d2"; sleep 12; crashcheck "po výpadku spojení";
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
 showctl "11e" >/dev/null 2>&1; tap "Zavřít přehrávání" "11e" >/dev/null 2>&1; sleep 2
 home "12-knihovna" && tap "Složky" "12-knihovna" && sleep 3 && ui "12a-slozky"
-tap "Test NAS" "12a-slozky" && sleep 9 && ui "12b-koren" && tap "Filmy" "12b-koren" last && sleep 4 && ui "12c-filmy"
+tap "Test NAS" "12a-slozky" && sleep 9 && ui "12b-koren" && tap "Filmy" "12b-koren" last && sleep 6 && ui "12c-filmy"
 tap "Matrix" "12c-filmy" && sleep 4 && ui "12d-matrix" && tap "The.Matrix" "12d-matrix" && sleep 12 && crashcheck "přehrávání ze složky" && playcheck "12e-slozka-prehravani"
 
 # 6) restart aplikace (načtení uložené knihovny)
@@ -155,4 +155,5 @@ CR=$(adb shell run-as $PKG cat files/crash.txt 2>/dev/null)
 [ -n "$CR" ] && fail "crash.txt" "$CR"
 LIB=$(adb shell run-as $PKG ls -la files 2>/dev/null)
 note "Soubory aplikace" "$LIB"
+note "Log Kinosálu" "$(adb logcat -d -s Kinosal:I | tail -30 | tr '\n' ' ')"
 [ "$FAILED" = 0 ] && note "Výsledek" "Test v emulátoru prošel bez pádu." || exit 1
