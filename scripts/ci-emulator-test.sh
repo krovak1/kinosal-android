@@ -99,12 +99,27 @@ tap "Pel" "03-filmy" || tap "Matrix" "03-filmy"; sleep 4; crashcheck "detail"; u
 tap "Přehrát" "04-detail" && sleep 12; crashcheck "přehrávání"
 playcheck "05-prehravani"
 
+# obraz není černý? (testovací video je barevné) – $1 krok, $2 top|full, $3 min. %
+imgcheck() {
+    ui "$1"
+    local P; P=$(python3 scripts/ci_img.py "shots/$1.png" "$2" 2>/dev/null || echo "?")
+    if [ "$P" != "?" ] && [ "$P" -ge "$3" ]; then note "Obraz $1" "barevná plocha $P %"; else fail "Černý obraz: $1" "barevná plocha jen $P % (čekáno ≥ $3 %)"; fi
+}
+sleep 2; imgcheck "05v-obraz-okno" top 15
+
 # 4) celá obrazovka a zpět (nejdřív klepnout na video, ať je vidět ovládání), otočení
 showctl "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
+sleep 2; imgcheck "06v-obraz-cela" full 30
+showctl "06p"; tap "−10 s" "06p"; sleep 4; imgcheck "06w-po-posunu" full 30
 adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
 showctl "07-zpet"
 note "Rozložení 07" "$(adb shell wm size | tr -d '\r') rot=$(adb shell dumpsys window displays | grep -o 'mCurrentRotation=[^ ]*' | head -1 | tr -d '\r') :: $(python3 scripts/ci_ui.py layout shots/07-zpet.xml)"
 python3 scripts/ci_ui.py texts "shots/07-zpet.xml" | grep -q "Celá obrazovka" && note "Zpět z celé obrazovky OK" "video je zase nahoře" || fail "Zpět z celé obrazovky" "po Zpět není video nahoře"
+sleep 3; imgcheck "07v-obraz-po-zpet" top 15
+# obraz v obraze (Domů) a návrat
+adb shell input keyevent KEYCODE_HOME; sleep 5; ui "07p-pip"
+note "PiP" "$(adb shell dumpsys activity activities | grep -o 'mPictureInPicture[^ ]*\|pinned[^ ]*' | head -3 | tr '\n' ' ')"
+adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 5; imgcheck "07r-obraz-po-pip" top 15
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
 adb shell settings put system user_rotation 0; sleep 4; crashcheck "otočení zpět"
