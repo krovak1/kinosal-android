@@ -293,6 +293,9 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
                     if (sub.isNotBlank()) Text(sub, color = Color(0xFFBBBBBB), fontSize = if (small) 11.sp else 12.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                // v horní liště, ať má posuvník dole dost místa i na úzkém telefonu
+                IconButton(onClick = { showTracks = true }) { Icon(Icons.Default.Subtitles, "Zvuk a titulky", tint = Color.White) }
+                IconButton(onClick = { showOptions = true }) { Icon(Icons.Default.Tune, "Možnosti přehrávání", tint = Color.White) }
                 IconButton(onClick = { vm.closePlayer() }) { Icon(Icons.Default.Close, "Zavřít přehrávání", tint = Color.White) }
             }
             // prostřední tlačítka (−10 / přehrát / +30) – velké, jako v TV Watch
@@ -324,8 +327,6 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
                     )
                     Text(fmtTime(dur), color = Color.White, fontSize = 11.sp)
                     if (hasNext) CtlBtn(Icons.Default.SkipNext, "Další díl") { vm.playNext() }
-                    CtlBtn(Icons.Default.Subtitles, "Zvuk a titulky") { showTracks = true }
-                    CtlBtn(Icons.Default.Tune, "Možnosti přehrávání") { showOptions = true }
                     CtlBtn(Icons.Default.PictureInPictureAlt, "Obraz v obraze") { (ctx as? MainActivity)?.enterPip() }
                     if (full) CtlBtn(Icons.Default.FullscreenExit, "Zmenšit") { vm.minimize() }
                     else CtlBtn(Icons.Default.Fullscreen, "Celá obrazovka") { vm.expand() }
