@@ -2,7 +2,9 @@
 
 ## 1.6.2
 - Oprava černého obrazu po posunu, přepnutí na celou obrazovku, PiP a návratu do aplikace:
-  video stopa se při změně plochy odpojí a znovu připojí (postup aplikace VLC), obraz kreslí TextureView
+  hardwarové dekódování bez přímého vykreslování (jako „Akcelerace dekódování“ v aplikaci VLC), video stopa
+  se při změně plochy odpojí a znovu připojí, obraz kreslí TextureView
+- Možnosti přehrávání → Obraz: Hardwarové / Softwarové dekódování (pro zařízení, kde obraz zlobí)
 
 ## 1.6.1
 - Video vyplní celé okno nahoře (VLC dřív drželo malý obraz uprostřed); okno má tvar videa, širokoúhlý film = bez černých pruhů

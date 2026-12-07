@@ -367,6 +367,14 @@ fun OptionsDialog(vm: AppVM, onDismiss: () -> Unit) {
                     FilterChip(selected = fill, onClick = { fill = true; p.fill = true; vm.store.videoFill = true },
                         label = { Text("Vyplnit plochu") })
                 }
+                var hw by remember { mutableStateOf(vm.store.hwDecode) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = hw, onClick = { hw = true; vm.store.hwDecode = true; vm.retry() },
+                        label = { Text("Hardwarové dekódování") })
+                    FilterChip(selected = !hw, onClick = { hw = false; vm.store.hwDecode = false; vm.retry() },
+                        label = { Text("Softwarové") })
+                }
+                Text("Softwarové zkuste, když obraz zlobí (černo, kostičky); víc zatíží procesor.", fontSize = 11.sp, color = Dim)
                 Sect("Časovač vypnutí")
                 val sleepLabel = when {
                     vm.sleepAfterEpisode -> "po tomto dílu"

@@ -339,7 +339,15 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         val url = if (local != null) Uri.fromFile(local).toString() else if (direct) smbUrl(s, rel) else LocalStream.url(store, s.id, rel)
         val media = Media(lib, Uri.parse(url))
         media.addOption(":network-caching=${store.bufferSec.coerceIn(1, 30) * 1000}")
-        media.setHWDecoderEnabled(true, false)
+        // Hardwarové dekódování BEZ přímého vykreslování (jako volba „Akcelerace dekódování“ v aplikaci VLC):
+        // přímé vykreslování váže dekodér na jednu plochu → po posunu, celé obrazovce nebo PiP jen černo
+        if (store.hwDecode) {
+            media.setHWDecoderEnabled(true, false)
+            media.addOption(":no-mediacodec-dr")
+            media.addOption(":no-omxil-dr")
+        } else {
+            media.setHWDecoderEnabled(false, false)
+        }
         if (local == null && direct && s.user.isNotBlank()) {
             media.addOption(":smb-user=${s.user.trim()}")
             media.addOption(":smb-pwd=${s.password}")

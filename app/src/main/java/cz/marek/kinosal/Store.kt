@@ -64,6 +64,10 @@ class Store(context: Context) {
     var bufferSec: Int
         get() = prefs.getInt("buffer_sec", 3)
         set(v) = prefs.edit().putInt("buffer_sec", v).apply()
+    /** Hardwarové dekódování (vypnout jen při potížích s obrazem na konkrétním zařízení). */
+    var hwDecode: Boolean
+        get() = prefs.getBoolean("hw_decode", true)
+        set(v) = prefs.edit().putBoolean("hw_decode", v).apply()
     /** Obraz: vyplnit celou plochu (ořez) místo celého videa s pruhy. */
     var videoFill: Boolean
         get() = prefs.getBoolean("video_fill", false)

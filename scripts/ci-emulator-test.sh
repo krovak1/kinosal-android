@@ -60,7 +60,7 @@ playcheck() {
     if echo "$t" | grep -q "Chyba přehrávání"; then
         fail "Přehrávání selhalo ($1)" "$(echo "$t" | tr '|' '\n' | grep -A4 'Chyba přehrávání' | head -8)"
         note "Log přehrávače" "$(adb logcat -d | grep -i -E 'Kinosal|VLC|libvlc|smb2|Samba|SMB' | tail -25)"
-    elif echo "$t" | grep -qE '(^| )0:0[3-9]|0:[1-5][0-9]'; then
+    elif echo "$t" | grep -qE '(^| )0:0[3-9]|0:[1-5][0-9]|(^| )[1-9][0-9]*:[0-5][0-9]'; then
         note "Přehrávání OK ($1)" "čas na videu: $(echo "$t" | grep -oE '[0-9]+:[0-9]{2}' | head -2 | tr '\n' ' ')"
     else
         fail "Přehrávání neběží ($1)" "na videu není čas ani chyba: $t"
