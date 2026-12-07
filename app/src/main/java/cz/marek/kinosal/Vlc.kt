@@ -187,7 +187,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
                     else cb.onError("VLC: soubor nelze přehrát (chyba otevření nebo čtení)")
                 }
                 MediaPlayer.Event.TimeChanged -> lastTime = ev.timeChanged
-                MediaPlayer.Event.Vout -> { updateAspect(); refreshSurface() }
+                MediaPlayer.Event.Vout -> updateAspect()
                 MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESSelected -> {
                     updateAspect()
                     if (!autoSubsDone && (mp.audioTracksCount > 0)) {
@@ -223,27 +223,74 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         } catch (_: Throwable) {}
     }
 
+    // ------------------------------------------------------------------ obraz
+    // VLC 3 neumí přesunout běžící obraz na jinou plochu (okno → celá obrazovka → PiP, změna velikosti):
+    // zůstane černo. Spolehlivý postup jako v aplikaci VLC: před odpojením plochy vypnout video stopu
+    // a po vytvoření nové plochy ji znovu zapnout – VLC tím otevře výstup obrazu na nové ploše.
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var videoOff = false
+
+    private fun hasMedia() = try { mp.media != null } catch (_: Throwable) { false }
+
+    private fun videoOffNow() {
+        if (!hasMedia() || videoOff) return
+        videoOff = true
+        try { mp.setVideoTrackEnabled(false) } catch (_: Throwable) {}
+    }
+
+    private fun videoOnNow() {
+        if (!videoOff) return
+        val v = layout ?: return
+        if (!v.isAttachedToWindow) return
+        videoOff = false
+        try { mp.setVideoTrackEnabled(true) } catch (_: Throwable) {}
+        applyScale()
+        // pozastavené video: překreslit snímek drobným posunem na stejné místo
+        if (!isPlaying) try { mp.setTime(time) } catch (_: Throwable) {}
+        log("obraz znovu připojen")
+    }
+
+    private val voutCb = object : org.videolan.libvlc.interfaces.IVLCVout.Callback {
+        override fun onSurfacesCreated(vout: org.videolan.libvlc.interfaces.IVLCVout?) {
+            main.post { videoOnNow() }
+        }
+        override fun onSurfacesDestroyed(vout: org.videolan.libvlc.interfaces.IVLCVout?) {
+            // plocha zmizela bez odpojení (přechod do PiP, aplikace na pozadí) → po návratu zapnout znovu
+            main.post { videoOffNow() }
+        }
+    }
+
+    init {
+        try { mp.vlcVout.addCallback(voutCb) } catch (_: Throwable) {}
+    }
+
     fun attach(v: VLCVideoLayout) {
         if (layout === v) return
-        try { if (layout != null) mp.detachViews() } catch (_: Throwable) {}
+        val old = layout
+        if (old != null) {
+            videoOffNow()
+            old.removeOnLayoutChangeListener(relayout)
+            try { mp.detachViews() } catch (_: Throwable) {}
+        }
         layout = v
-        try { mp.attachViews(v, null, true, false) } catch (_: Throwable) {}
+        // TextureView: na rozdíl od SurfaceView se v Compose správně kreslí při přechodech a změnách velikosti
+        try { mp.attachViews(v, null, true, true) } catch (_: Throwable) {}
         applyScale()
-        // VLC jinak drží velikost obrazu z okamžiku připojení (malé video uprostřed) → přepočítat při každé změně
         v.addOnLayoutChangeListener(relayout)
+        // pojistka, kdyby VLC neohlásil vytvoření plochy
+        main.postDelayed({ videoOnNow() }, 600)
         if (pendingPlay) {
             pendingPlay = false
             mp.play()
         }
     }
 
-    private val relayout = android.view.View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
-        if (r - l != orr - ol || b - t != ob - ot) refreshSurface()
-    }
-
-    private fun refreshSurface() {
-        try { mp.updateVideoSurfaces() } catch (_: Throwable) {}
-        applyScale()
+    // změna velikosti okna (okno nahoře mění tvar podle videa) → přepočítat velikost obrazu
+    private val relayout = android.view.View.OnLayoutChangeListener { v, l, t, r, b, ol, ot, orr, ob ->
+        if (r - l != orr - ol || b - t != ob - ot) v.post {
+            try { mp.updateVideoSurfaces() } catch (_: Throwable) {}
+            applyScale()
+        }
     }
 
     /** true = vyplnit celou plochu (ořízne okraje), false = celé video (případně s pruhy). */
@@ -258,6 +305,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
 
     fun detach(v: VLCVideoLayout) {
         if (layout !== v) return
+        videoOffNow()
         v.removeOnLayoutChangeListener(relayout)
         try { mp.detachViews() } catch (_: Throwable) {}
         layout = null
@@ -281,6 +329,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         direct = !viaProxy
         started = false
         knownLength = 0L
+        videoOff = false
         log("přehrát ${if (direct) "přímo smb://" else "přes Kinosál"}: $rel od ${startMs / 1000} s")
         autoSubsDone = false
         lastTime = startMs

@@ -1,5 +1,9 @@
 # Změny
 
+## 1.6.2
+- Oprava černého obrazu po posunu, přepnutí na celou obrazovku, PiP a návratu do aplikace:
+  video stopa se při změně plochy odpojí a znovu připojí (postup aplikace VLC), obraz kreslí TextureView
+
 ## 1.6.1
 - Video vyplní celé okno nahoře (VLC dřív drželo malý obraz uprostřed); okno má tvar videa, širokoúhlý film = bez černých pruhů
 - Možnosti přehrávání → Obraz: Celé video / Vyplnit plochu (ořízne okraje, hodí se na celé obrazovce)
