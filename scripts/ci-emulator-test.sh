@@ -167,6 +167,25 @@ adb shell am force-stop $PKG; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 12; crashcheck "restart"; ui "12-restart"
 
+# 12x) zobrazení knihovny a motivy (snímky do logu jako base64 – kvůli kontrole vzhledu)
+logimg() {
+    if command -v convert >/dev/null; then convert "shots/$1.png" -resize 360x -quality 60 "shots/$1.jpg" 2>/dev/null
+        echo "IMG:$1:$(base64 -w0 "shots/$1.jpg")"
+    else echo "IMG:$1:$(base64 -w0 "shots/$1.png")"; fi
+}
+adb shell settings put system user_rotation 0; adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6
+ui "14a-start"; tap "Filmy" "14a-start" && sleep 3; ui "14b-filmy"; logimg "14b-filmy"
+for m in "Seznam" "Kompaktní seznam" "Malé plakáty"; do
+    tap "Zobrazení" "14b-filmy" && sleep 1; ui "14m"; tap "$m" "14m" last && sleep 2
+    ui "14-$m"; logimg "14-$m"
+done
+tap "Zobrazení" "14-Malé plakáty" && sleep 1; ui "14m"; tap "Velké plakáty" "14m" last && sleep 1
+ui "14c"; tap "Motiv" "14c" && sleep 2; ui "14-svetly"; logimg "14-svetly"
+tap "Motiv" "14-svetly" && sleep 2; ui "14-musle"; logimg "14-musle"
+tap "Seriály" "14-musle" && sleep 2; tap "Návštěvníci" "14-musle" 2>/dev/null; sleep 3; ui "14-musle-detail"; logimg "14-musle-detail"
+tap "Motiv" "14-musle" 2>/dev/null; adb shell input keyevent KEYCODE_BACK; sleep 1
+
 # 13) tablet / TV naležato (jiná velikost displeje na stejném emulátoru)
 adb shell input keyevent KEYCODE_HOME; sleep 1
 adb shell wm size 1280x800; adb shell wm density 160
