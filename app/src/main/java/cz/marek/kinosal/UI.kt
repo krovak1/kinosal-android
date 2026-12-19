@@ -71,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -107,7 +108,7 @@ fun isWide(): Boolean {
 }
 
 /** Zvýraznění prvku vybraného dálkovým ovladačem / klávesnicí (na TV jinak není vidět, kde je výběr). */
-fun Modifier.focusHighlight(): Modifier = androidx.compose.ui.composed {
+fun Modifier.focusHighlight(): Modifier = composed {
     var f by remember { mutableStateOf(false) }
     this.onFocusChanged { f = it.isFocused || it.hasFocus }
         .then(if (f) Modifier.background(Accent.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
