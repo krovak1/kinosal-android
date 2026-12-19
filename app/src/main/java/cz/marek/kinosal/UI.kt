@@ -75,6 +75,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,10 +89,57 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.produceState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 
+/** Android TV / Google TV (ovládání dálkovým ovladačem). */
+fun isTv(ctx: android.content.Context): Boolean =
+    (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        ctx.packageManager.hasSystemFeature("android.software.leanback")
+
+@Composable
+fun isTv(): Boolean = isTv(LocalContext.current)
+
+/** Tablet / TV na šířku → knihovna vlevo a detail s videem vpravo. Telefon (i naležato) má jedno okno. */
 @Composable
 fun isWide(): Boolean {
     val c = LocalConfiguration.current
-    return c.screenWidthDp >= 720 || c.screenWidthDp > c.screenHeightDp
+    val big = c.smallestScreenWidthDp >= 600 || isTv()
+    return big && c.screenWidthDp >= 720 && c.screenWidthDp > c.screenHeightDp * 0.9f
+}
+
+/** Zvýraznění prvku vybraného dálkovým ovladačem / klávesnicí (na TV jinak není vidět, kde je výběr). */
+fun Modifier.focusHighlight(): Modifier = androidx.compose.ui.composed {
+    var f by remember { mutableStateOf(false) }
+    this.onFocusChanged { f = it.isFocused || it.hasFocus }
+        .then(if (f) Modifier.background(Accent.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+            .border(BorderStroke(2.dp, Accent), RoundedCornerShape(8.dp)) else Modifier)
+}
+
+/** Minimální šířka plakátu v mřížce (TV a tablet větší). */
+@Composable
+fun posterMin(): androidx.compose.ui.unit.Dp {
+    val c = LocalConfiguration.current
+    return when {
+        isTv() -> 150.dp
+        c.smallestScreenWidthDp >= 600 -> 132.dp
+        else -> 112.dp
+    }
+}
+
+/** Video nahoře: přes celou šířku, ale nejvýš [maxFrac] výšky obrazovky (na tabletu/TV a telefonu naležato
+ *  by jinak video zabralo celou obrazovku a na informace nezbylo místo). */
+@Composable
+fun TopPlayer(vm: AppVM, maxFrac: Float) {
+    val c = LocalConfiguration.current
+    val a = topAspect(vm)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black)) {
+        val maxH = (c.screenHeightDp * maxFrac).dp
+        var w = maxWidth
+        var h = w / a
+        if (h > maxH) { h = maxH; w = h * a }
+        Box(Modifier.fillMaxWidth().height(h), contentAlignment = Alignment.Center) {
+            PlayerHost(vm, full = false, modifier = Modifier.width(w).height(h))
+        }
+    }
 }
 
 @Composable
@@ -116,24 +165,30 @@ fun App(vm: AppVM) {
             } else {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val top = vm.stack.lastOrNull()
-                    if (isWide()) {
-                        // tablet / TV / na šířku: knihovna vlevo, vpravo video nahoře a pod ním detail
+                    val cfg = LocalConfiguration.current
+                    if (isWide() && (top != null || playerOn)) {
+                        // tablet / TV: knihovna vlevo (užší), vpravo video nahoře a pod ním detail
+                        val left = (cfg.screenWidthDp * 0.34f).coerceIn(320f, 460f).dp
                         Row(Modifier.fillMaxSize()) {
-                            MainPane(vm, Modifier.width(420.dp).fillMaxHeight(),
+                            MainPane(vm, Modifier.width(left).fillMaxHeight(),
                                 onSettings = { showSettings = true }, onFilter = { showFilter = true },
                                 onAddSource = { addSource = true })
                             VerticalDivider(color = Surface2)
                             Column(Modifier.weight(1f).fillMaxHeight()) {
-                                if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(topAspect(vm)))
+                                if (playerOn) TopPlayer(vm, maxFrac = 0.58f)
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                     if (top == null) WidePlaceholder() else ScreenContent(vm, top)
                                 }
                             }
                         }
+                    } else if (isWide()) {
+                        // tablet / TV bez otevřeného detailu: knihovna přes celou šířku (víc plakátů vedle sebe)
+                        MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
+                            onFilter = { showFilter = true }, onAddSource = { addSource = true })
                     } else {
-                        // telefon na výšku: video nahoře přes celou šířku, pod ním všechny informace
+                        // telefon: video nahoře přes celou šířku (naležato nejvýš 60 % výšky), pod ním informace
                         Column(Modifier.fillMaxSize()) {
-                            if (playerOn) PlayerHost(vm, full = false, modifier = Modifier.fillMaxWidth().aspectRatio(topAspect(vm)))
+                            if (playerOn) TopPlayer(vm, maxFrac = if (cfg.screenWidthDp > cfg.screenHeightDp) 0.6f else 0.45f)
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 if (top == null) {
                                     MainPane(vm, Modifier.fillMaxSize(), onSettings = { showSettings = true },
@@ -336,7 +391,7 @@ fun Shelf(vm: AppVM, title: String, items: List<PosterItem>, play: Boolean = fal
         Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.key }) { it ->
-                PosterCard(it, Modifier.width(116.dp), onClick = { if (play) vm.play(it.mediaId ?: return@PosterCard, it.position) else openItem(vm, it) },
+                PosterCard(it, Modifier.width(posterMin() + 4.dp), onClick = { if (play) vm.play(it.mediaId ?: return@PosterCard, it.position) else openItem(vm, it) },
                     onLong = { vm.contextItem = it })
             }
         }
@@ -379,7 +434,7 @@ fun PosterGrid(vm: AppVM, items: List<PosterItem>?, empty: String) {
             return@PullToRefreshBox
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(112.dp),
+            columns = GridCells.Adaptive(posterMin()),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -514,7 +569,7 @@ fun SmallProgress() {
 
 @Composable
 fun ListPoster(item: PosterItem, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().focusHighlight().combinedClickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp, 69.dp).clip(RoundedCornerShape(6.dp)).background(Surface2)) {
             if (item.image != null) AsyncImage(Tmdb.img(item.image, "w92"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

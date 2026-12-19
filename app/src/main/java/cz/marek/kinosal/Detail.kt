@@ -133,7 +133,7 @@ fun CastRow(vm: AppVM, cast: List<CastMember>) {
     Text("Herci", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp))
     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(cast) { c ->
-            Column(Modifier.width(84.dp).clickable { vm.open(Screen.Person(c.id, c.name, c.profilePath)) },
+            Column(Modifier.width(84.dp).focusHighlight().clickable { vm.open(Screen.Person(c.id, c.name, c.profilePath)) },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(72.dp).clip(CircleShape).background(Surface2), contentAlignment = Alignment.Center) {
                     if (c.profilePath != null) {
@@ -344,7 +344,7 @@ fun EpisodeRow(vm: AppVM, show: Show, e: MediaFile, p: Progress?, info: Meta, on
     val nowPlaying = vm.current?.id == e.id
     Row(Modifier.fillMaxWidth()
         .background(if (nowPlaying) Accent.copy(alpha = 0.14f) else Color.Transparent)
-        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        .focusHighlight().combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Box(Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(8.dp)).background(Surface2)) {
             val img = em.stillPath ?: info.backdropPath
             if (img != null) AsyncImage(Tmdb.img(img, "w300"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -424,7 +424,7 @@ fun PersonScreen(vm: AppVM, s: Screen.Person) {
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(104.dp),
+        columns = GridCells.Adaptive(posterMin() - 8.dp),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 110.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

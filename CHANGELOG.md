@@ -1,5 +1,13 @@
 # Změny
 
+## 1.7.0
+- **Tablet a Android TV**: bez otevřeného detailu je knihovna přes celou šířku (víc plakátů vedle sebe);
+  po výběru filmu knihovna vlevo a vpravo video s detailem. Video nahoře zabere nejvýš ~58 % výšky,
+  takže pod ním zůstane místo na informace (dřív mohlo zabrat celou obrazovku)
+- Telefon naležato: video nahoře nejvýš 60 % výšky, pod ním informace
+- Větší plakáty na TV a tabletu, zvýraznění vybraného prvku dálkovým ovladačem (seznamy, díly, složky, herci)
+- Dálkový ovladač: po skrytí ovládání se šipky vrátí na video (←/→ přetáčení, OK pauza)
+
 ## 1.6.2
 - Oprava černého obrazu po posunu, přepnutí na celou obrazovku, PiP a návratu do aplikace:
   hardwarové dekódování bez přímého vykreslování (jako „Akcelerace dekódování“ v aplikaci VLC), video stopa

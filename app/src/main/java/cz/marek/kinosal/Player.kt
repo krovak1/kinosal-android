@@ -122,6 +122,10 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
             overlay = false
         }
     }
+    // ovládání zmizelo → D-pad zpět na video (jinak by zůstal na skrytém tlačítku a dálkový ovladač „nereagoval“)
+    LaunchedEffect(overlay) {
+        if (!overlay && (full || isTv(ctx))) try { focus.requestFocus() } catch (_: Exception) {}
+    }
     LaunchedEffect(full) {
         overlay = true
         touched = System.currentTimeMillis()

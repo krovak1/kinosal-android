@@ -159,7 +159,7 @@ fun FolderTab(vm: AppVM) {
 private fun FolderRow(
     icon: ImageVector, title: String, subtitle: String?, tint: Color = Dim, progress: Float? = null, onClick: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+    Row(Modifier.fillMaxWidth().focusHighlight().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(14.dp))
