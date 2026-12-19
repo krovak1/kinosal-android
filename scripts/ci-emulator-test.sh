@@ -123,8 +123,30 @@ note "PiP" "$(adb shell dumpsys activity activities | grep -o 'mPictureInPicture
 adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 5; imgcheck "07r-obraz-po-pip" top 15
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; sleep 5; crashcheck "otočení na šířku"; ui "08-na-sirku"
-adb shell settings put system user_rotation 0; sleep 4; crashcheck "otočení zpět"
-showctl "08a-ovladani"; tap "Zavřít přehrávání" "08a-ovladani"; sleep 2
+adb shell settings put system user_rotation 0; adb shell wm user-rotation lock 0 >/dev/null 2>&1; sleep 4; crashcheck "otočení zpět"
+note "Displej po otočení zpět" "$(adb shell wm size | tail -1) $(adb shell dumpsys window displays | grep -o 'cur=[0-9]*x[0-9]*' | head -1)"
+
+# zavřít přehrávač (ovládání se samo schovává – zkusit víckrát, nakonec tlačítko Zpět)
+closeplayer() {
+    for i in 1 2 3; do
+        showctl "$1-$i" >/dev/null 2>&1; ui "$1-$i"
+        local xy; xy=$(python3 scripts/ci_ui.py find "shots/$1-$i.xml" "Zavřít přehrávání")
+        if [ -n "$xy" ]; then adb shell input tap $xy; sleep 2; return 0; fi
+        sleep 1
+    done
+    note "Zavření přehrávače" "tlačítko nenalezeno ($1) – zavírám tlačítkem Zpět"
+    adb shell input keyevent KEYCODE_BACK; sleep 1; return 0
+}
+# počkat, až se na obrazovce objeví text (seznamy se počítají na pozadí)
+waitfor() {   # $1 = text, $2 = krok
+    for i in 1 2 3 4 5 6; do
+        ui "$2"
+        python3 scripts/ci_ui.py texts "shots/$2.xml" | grep -q "$1" && return 0
+        sleep 2
+    done
+    return 1
+}
+closeplayer "08a-ovladani"
 
 # návrat na hlavní obrazovku knihovny (tlačítko „Aktualizovat knihovnu“ je jen tam)
 home() {
@@ -141,15 +163,15 @@ home() {
 # 4b) MP4 s indexem na konci a diakritikou/čárkou/# v názvu
 home "08b-knihovna" && tap "Filmy" "08b-knihovna"; sleep 3; ui "08c-filmy"
 tap "Hal" "08c-filmy" && sleep 4 && ui "08d-detail-mp4" && tap "Přehrát" "08d-detail-mp4" && sleep 14 && crashcheck "přehrávání MP4" && playcheck "08e-prehravani-mp4"
-showctl "08f"; tap "Zavřít přehrávání" "08f"; sleep 2
+closeplayer "08f"
 
 # 5) seriály: Breaking Bad + Návštěvníci (bez S01E02 v názvu) mezi seriály, velký soubor 20 Mb/s s AC3 musí hrát
-home "09-knihovna" && tap "Seriály" "09-knihovna" && sleep 4; ui "10-serialy"
+home "09-knihovna" && tap "Seriály" "09-knihovna" && sleep 2; waitfor "Návštěvníci" "10-serialy"
 T10=$(python3 scripts/ci_ui.py texts "shots/10-serialy.xml")
 echo "$T10" | grep -q "Návštěvníci" && note "Rozpoznání seriálu OK" "Návštěvníci jsou mezi seriály" || fail "Rozpoznání seriálu" "Návštěvníci nejsou mezi seriály: $T10"
 tap "Breaking" "10-serialy"; sleep 4; crashcheck "detail seriálu"; ui "11-serial"
-home "11b-knihovna" && tap "Seriály" "11b-knihovna" && sleep 3 && ui "11b-serialy"
-tap "Návštěvníci" "11b-serialy" && sleep 4 && ui "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
+home "11b-knihovna" && tap "Seriály" "11b-knihovna" && sleep 2 && waitfor "Návštěvníci" "11b-serialy"
+tap "Návštěvníci" "11b-serialy" && sleep 2 && waitfor "Pohádka" "11c-navstevnici" && tap "Pohádka" "11c-navstevnici" && sleep 15 && crashcheck "velký soubor" && playcheck "11d-velky-soubor"
 # 5b2) výpadek spojení: restart Samba serveru během přehrávání → po posunu dopředu se musí znovu připojit a hrát
 sudo systemctl restart smbd 2>/dev/null || { sudo pkill smbd; sleep 1; sudo smbd -D; }
 note "Výpadek" "Samba server restartován během přehrávání"
@@ -157,7 +179,7 @@ sleep 3; adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD >/dev/null 2>&1
 showctl "11d2"; tap "+30 s" "11d2"; sleep 12; crashcheck "po výpadku spojení"; playcheck "11e-po-vypadku"
 
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
-showctl "11e" >/dev/null 2>&1; tap "Zavřít přehrávání" "11e" >/dev/null 2>&1; sleep 2
+closeplayer "11f"
 home "12-knihovna" && tap "Složky" "12-knihovna" && sleep 3 && ui "12a-slozky"
 tap "Test NAS" "12a-slozky" && sleep 9 && ui "12b-koren" && tap "Filmy" "12b-koren" last && sleep 6 && ui "12c-filmy"
 tap "Matrix" "12c-filmy" && sleep 4 && ui "12d-matrix" && tap "The.Matrix" "12d-matrix" && sleep 12 && crashcheck "přehrávání ze složky" && playcheck "12e-slozka-prehravani"
