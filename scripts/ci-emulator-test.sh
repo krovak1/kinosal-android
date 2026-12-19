@@ -110,7 +110,7 @@ sleep 2; imgcheck "05v-obraz-okno" top 15
 
 # 4) celá obrazovka a zpět (nejdřív klepnout na video, ať je vidět ovládání), otočení
 showctl "06a-ovladani"; tap "Celá obrazovka" "06a-ovladani" && sleep 3; crashcheck "celá obrazovka"; ui "06-cela-obrazovka"
-sleep 2; imgcheck "06v-obraz-cela" full 30
+sleep 4; imgcheck "06v-obraz-cela" full 30
 showctl "06p"; tap "−10 s" "06p"; sleep 4; imgcheck "06w-po-posunu" full 30
 adb shell input keyevent KEYCODE_BACK; sleep 3; crashcheck "zpět z celé obrazovky"
 showctl "07-zpet"
@@ -183,7 +183,7 @@ tap "Návštěvníci" "11b-serialy" && sleep 2 && waitfor "Pohádka" "11c-navste
 sudo systemctl restart smbd 2>/dev/null || { sudo pkill smbd; sleep 1; sudo smbd -D; }
 note "Výpadek" "Samba server restartován během přehrávání"
 sleep 3; adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD >/dev/null 2>&1
-showctl "11d2"; tap "+30 s" "11d2"; sleep 12; crashcheck "po výpadku spojení"; playcheck "11e-po-vypadku"
+showctl "11d2"; tap "−10 s" "11d2"; sleep 12; crashcheck "po výpadku spojení"; playcheck "11e-po-vypadku"
 
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
 closeplayer "11f"
@@ -212,7 +212,7 @@ done
 tap "Zobrazení" "14-Malé plakáty" && sleep 1; ui "14m"; tap "Velké plakáty" "14m" last && sleep 1
 ui "14c"; tap "Motiv" "14c" && sleep 2; ui "14-svetly"; logimg "14-svetly"
 tap "Motiv" "14-svetly" && sleep 2; ui "14-musle"; logimg "14-musle"
-tap "Seriály" "14-musle" && sleep 2; tap "Návštěvníci" "14-musle" 2>/dev/null; sleep 3; ui "14-musle-detail"; logimg "14-musle-detail"
+tap "Seriály" "14-musle" && sleep 2; waitfor "Návštěvníci" "14-musle-s" && tap "Návštěvníci" "14-musle-s"; sleep 3; ui "14-musle-detail"; logimg "14-musle-detail"
 tap "Motiv" "14-musle" 2>/dev/null; adb shell input keyevent KEYCODE_BACK; sleep 1
 
 # 13) tablet / TV naležato (jiná velikost displeje na stejném emulátoru)
