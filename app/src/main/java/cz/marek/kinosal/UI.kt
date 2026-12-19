@@ -437,12 +437,37 @@ private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) 
 
 @Composable
 fun Shelf(vm: AppVM, title: String, items: List<PosterItem>, play: Boolean = false) {
+    val click: (PosterItem) -> Unit = { if (play) it.mediaId?.let { id -> vm.play(id, it.position) } else openItem(vm, it) }
+    val mode = vm.viewMode
     Column(Modifier.padding(top = 12.dp)) {
         Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items, key = { it.key }) { it ->
-                PosterCard(it, Modifier.width(posterMin() + 4.dp), onClick = { if (play) vm.play(it.mediaId ?: return@PosterCard, it.position) else openItem(vm, it) },
-                    onLong = { vm.contextItem = it })
+        when (mode) {
+            "list", "compact" -> {
+                // seznam: prvních pár položek pod sebou, zbytek po rozbalení
+                var all by remember(title) { mutableStateOf(false) }
+                val limit = if (mode == "list") 5 else 8
+                val shown = if (all) items else items.take(limit)
+                Column(Modifier.padding(horizontal = 6.dp)) {
+                    shown.forEach { it ->
+                        if (mode == "list") ListRowItem(it, onClick = { click(it) }, onLong = { vm.contextItem = it })
+                        else CompactRowItem(it, onClick = { click(it) }, onLong = { vm.contextItem = it })
+                    }
+                    if (items.size > limit) {
+                        TextButton(onClick = { all = !all }, modifier = Modifier.padding(start = 4.dp)) {
+                            Text(if (all) "Méně" else "Zobrazit vše (${items.size})", color = Accent)
+                        }
+                    }
+                }
+            }
+            else -> {
+                val small = mode == "small"
+                val w = if (small) posterMin() * 0.72f else posterMin() + 4.dp
+                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (small) 8.dp else 10.dp)) {
+                    items(items, key = { it.key }) { it ->
+                        PosterCard(it, Modifier.width(w), onClick = { click(it) }, onLong = { vm.contextItem = it }, small = small)
+                    }
+                }
             }
         }
     }
@@ -581,11 +606,27 @@ fun CompactRowItem(item: PosterItem, onClick: () -> Unit, onLong: () -> Unit) {
     }
 }
 
-fun LazyGridScope.posterItems(vm: AppVM, items: List<PosterItem>) {
-    items(items, key = { it.key }) { it ->
-        PosterCard(it, Modifier.fillMaxWidth(), onClick = { openItem(vm, it) }, onLong = { vm.contextItem = it })
+fun LazyGridScope.posterItems(vm: AppVM, items: List<PosterItem>) = viewItems(vm, items) { openItem(vm, it) }
+
+/** Položky mřížky podle zvoleného zobrazení (seznamy zaberou celý řádek). */
+fun LazyGridScope.viewItems(vm: AppVM, items: List<PosterItem>, onClick: (PosterItem) -> Unit) {
+    val mode = vm.viewMode
+    if (mode == "list" || mode == "compact") {
+        items(items, key = { it.key }, span = { GridItemSpan(maxLineSpan) }) { it ->
+            if (mode == "list") ListRowItem(it, onClick = { onClick(it) }, onLong = { if (it.type != "tmdb") vm.contextItem = it })
+            else CompactRowItem(it, onClick = { onClick(it) }, onLong = { if (it.type != "tmdb") vm.contextItem = it })
+        }
+    } else {
+        items(items, key = { it.key }) { it ->
+            PosterCard(it, Modifier.fillMaxWidth(), onClick = { onClick(it) }, onLong = { if (it.type != "tmdb") vm.contextItem = it },
+                small = mode == "small")
+        }
     }
 }
+
+/** Šířka sloupce mřížky podle zobrazení. */
+@Composable
+fun gridMin(vm: AppVM): androidx.compose.ui.unit.Dp = if (vm.viewMode == "small") posterMin() * 0.7f else posterMin() - 8.dp
 
 fun LazyGridScope.header(content: @Composable () -> Unit) {
     item(span = { GridItemSpan(maxLineSpan) }) { content() }

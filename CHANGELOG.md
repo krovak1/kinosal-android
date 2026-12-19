@@ -1,5 +1,9 @@
 # Změny
 
+## 2.0.1
+- Zobrazení (Velké / Malé plakáty, Seznam, Kompaktní seznam) platí i na **Domů** (řady se zobrazí jako seznam
+  s „Zobrazit vše“) a na stránce herce – dřív se měnily jen záložky Filmy a Seriály
+
 ## 2.0.0
 - **Nový vzhled podle TV Watch 4.0**: motivy **Tmavý, Světlý, Mušle** (perleťový přechod), stejné barvy jako
   TV Watch, Stahovač, Strážce a Čistič; přepínač motivu v horní liště (ikona palety) a v Nastavení

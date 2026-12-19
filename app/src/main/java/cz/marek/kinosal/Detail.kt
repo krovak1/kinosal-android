@@ -424,7 +424,7 @@ fun PersonScreen(vm: AppVM, s: Screen.Person) {
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(posterMin() - 8.dp),
+        columns = GridCells.Adaptive(gridMin(vm)),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 110.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -490,10 +490,8 @@ fun PersonScreen(vm: AppVM, s: Screen.Person) {
                     Text("Klepnutím otevřete titul na themoviedb.org", color = Dim, fontSize = 12.sp)
                 }
             }
-            items(other, key = { it.key }) { it ->
-                PosterCard(it, Modifier.fillMaxWidth(), onClick = {
-                    uri.openUri("https://www.themoviedb.org/${it.mediaType}/${it.tmdbId}?language=cs-CZ")
-                })
+            viewItems(vm, other) {
+                uri.openUri("https://www.themoviedb.org/${it.mediaType}/${it.tmdbId}?language=cs-CZ")
             }
         }
     }

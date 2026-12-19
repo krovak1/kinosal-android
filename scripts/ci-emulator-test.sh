@@ -209,6 +209,7 @@ ui "14a-start"; tap "Filmy" "14a-start" && sleep 3; ui "14b-filmy"; logimg "14b-
 for m in "Seznam" "Kompaktní seznam" "Malé plakáty"; do
     tap "Zobrazení" "14b-filmy" && sleep 1; ui "14m"; tap "$m" "14m" && sleep 2
     ui "14-$m"; logimg "14-$m"
+    [ "$m" = "Seznam" ] && { tap "Domů" "14-$m" && sleep 2; ui "14-domu-seznam"; logimg "14-domu-seznam"; tap "Filmy" "14-domu-seznam"; sleep 2; ui "14b-filmy"; }
 done
 tap "Zobrazení" "14-Malé plakáty" && sleep 1; ui "14m"; tap "Velké plakáty" "14m" last && sleep 1
 ui "14c"; tap "Motiv" "14c" && sleep 2; ui "14-svetly"; logimg "14-svetly"
