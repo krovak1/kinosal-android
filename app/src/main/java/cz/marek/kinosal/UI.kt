@@ -272,8 +272,11 @@ fun MainPane(
                 CompactSearch(vm.query, { vm.query = it }, Modifier.weight(1f).focusRequester(fr))
                 IconButton(onClick = { vm.query = ""; searchOpen = false }) { Icon(Icons.Default.Close, "Zavřít hledání", tint = Dim) }
             } else {
-                Text("Kinosál", fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Clip,
-                    modifier = Modifier.weight(1f).padding(start = 6.dp))
+                // název jen když je místo (na úzkém telefonu by z něj zbylo „K“)
+                if (LocalConfiguration.current.screenWidthDp >= 420 || isWide()) {
+                    Text("Kinosál", fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Clip,
+                        modifier = Modifier.weight(1f).padding(start = 6.dp))
+                } else Spacer(Modifier.weight(1f))
                 IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Hledat", tint = Dim) }
                 Box {
                     IconButton(onClick = { viewMenu = true }) {

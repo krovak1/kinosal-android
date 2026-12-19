@@ -177,7 +177,7 @@ adb shell settings put system user_rotation 0; adb shell input keyevent KEYCODE_
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6
 ui "14a-start"; tap "Filmy" "14a-start" && sleep 3; ui "14b-filmy"; logimg "14b-filmy"
 for m in "Seznam" "Kompaktní seznam" "Malé plakáty"; do
-    tap "Zobrazení" "14b-filmy" && sleep 1; ui "14m"; tap "$m" "14m" last && sleep 2
+    tap "Zobrazení" "14b-filmy" && sleep 1; ui "14m"; tap "$m" "14m" && sleep 2
     ui "14-$m"; logimg "14-$m"
 done
 tap "Zobrazení" "14-Malé plakáty" && sleep 1; ui "14m"; tap "Velké plakáty" "14m" last && sleep 1
