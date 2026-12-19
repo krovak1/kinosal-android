@@ -150,6 +150,10 @@ waitfor() {   # $1 = text, $2 = krok
     return 1
 }
 closeplayer "08a-ovladani"
+# po zkoušce otočení spustit aplikaci znovu na výšku (emulátor jinak zůstane naležato a seznamy se nevejdou)
+adb shell am force-stop $PKG; adb shell wm user-rotation lock 0 >/dev/null 2>&1; adb shell settings put system user_rotation 0
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6
+note "Displej po restartu" "$(adb shell dumpsys window displays | grep -o 'cur=[0-9]*x[0-9]*' | head -1)"
 
 # návrat na hlavní obrazovku knihovny (tlačítko „Aktualizovat knihovnu“ je jen tam)
 home() {
