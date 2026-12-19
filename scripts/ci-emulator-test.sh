@@ -43,7 +43,7 @@ showctl() {   # $1 = název kroku (výpis do shots/$1.xml)
     local step="${1:-_c}"
     ctldump "$step"
     local XY; XY=$(python3 scripts/ci_ui.py video "shots/$step.xml")
-    if [ -z "$XY" ]; then local W; W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | cut -dx -f1); XY="$((W / 2)) $((W * 9 / 32 + 90))"; fi
+    if [ -z "$XY" ]; then note "Obrazovka: $step" "video není na obrazovce: $(python3 scripts/ci_ui.py texts "shots/$step.xml" | cut -c1-200)"; return 0; fi
     local X Y; read X Y <<< "$XY"
     if python3 scripts/ci_ui.py texts "shots/$step.xml" | grep -q "Přehrát / pauza"; then
         adb shell input tap $X $Y; sleep 1      # pauza delší než dvojklepnutí (to přetáčí / pozastaví)
@@ -129,6 +129,9 @@ note "Displej po otočení zpět" "$(adb shell wm size | tail -1) $(adb shell du
 # zavřít přehrávač (ovládání se samo schovává – zkusit víckrát, nakonec tlačítko Zpět)
 closeplayer() {
     for i in 1 2 3; do
+        ui "$1-p$i"
+        # žádné video na obrazovce → není co zavírat (klepání naslepo by měnilo filtry a nastavení)
+        [ -z "$(python3 scripts/ci_ui.py vbounds "shots/$1-p$i.xml")" ] && return 0
         showctl "$1-$i" >/dev/null 2>&1; ui "$1-$i"
         local xy; xy=$(python3 scripts/ci_ui.py find "shots/$1-$i.xml" "Zavřít přehrávání")
         if [ -n "$xy" ]; then adb shell input tap $xy; sleep 2; return 0; fi
