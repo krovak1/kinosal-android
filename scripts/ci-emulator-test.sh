@@ -169,13 +169,14 @@ sleep 12; crashcheck "restart"; ui "12-restart"
 
 # 13) tablet / TV naležato (jiná velikost displeje na stejném emulátoru)
 adb shell input keyevent KEYCODE_HOME; sleep 1
-adb shell wm size 1280x800; adb shell wm density 160; sleep 3
+adb shell wm size 1280x800; adb shell wm density 160
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 3
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 8
 crashcheck "tablet start"; ui "13a-tablet"
 python3 scripts/ci_ui.py texts "shots/13a-tablet.xml" | grep -q "Domů" && note "Tablet: knihovna" "$(python3 scripts/ci_ui.py layout shots/13a-tablet.xml | cut -c1-300)" || fail "Tablet" "knihovna se nezobrazila"
 tap "Filmy" "13a-tablet" && sleep 3; ui "13b-tablet-filmy"
 tap "Pel" "13b-tablet-filmy" && sleep 3; ui "13c-tablet-detail"
-tap "Přehrát" "13c-tablet-detail" && sleep 10; crashcheck "tablet přehrávání"; ui "13d-tablet-hraje"
+{ tap "Pokračovat" "13c-tablet-detail" || tap "Přehrát" "13c-tablet-detail"; } && sleep 10; crashcheck "tablet přehrávání"; ui "13d-tablet-hraje"
 VB=$(python3 scripts/ci_ui.py vbounds shots/13d-tablet-hraje.xml)
 SZ=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); SH=${SZ#*x}
 if [ -n "$VB" ]; then
@@ -187,7 +188,7 @@ else
 fi
 python3 scripts/ci_ui.py texts "shots/13d-tablet-hraje.xml" | grep -q "Pelisky" && note "Tablet: detail pod videem" "ok" || fail "Tablet: detail" "pod videem není detail"
 P=$(python3 scripts/ci_img.py "shots/13d-tablet-hraje.png" top 2>/dev/null || echo 0); note "Tablet: obraz" "barevná plocha nahoře $P %"
-adb shell wm size reset; adb shell wm density reset
+adb shell wm size reset; adb shell wm density reset; adb shell settings put system user_rotation 0
 
 CR=$(adb shell run-as $PKG cat files/crash.txt 2>/dev/null)
 [ -n "$CR" ] && fail "crash.txt" "$CR"
