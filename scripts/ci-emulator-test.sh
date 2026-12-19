@@ -166,6 +166,28 @@ adb shell am force-stop $PKG; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 12; crashcheck "restart"; ui "12-restart"
 
+# 13) tablet / TV naležato (jiná velikost displeje na stejném emulátoru)
+adb shell input keyevent KEYCODE_HOME; sleep 1
+adb shell wm size 1280x800; adb shell wm density 160; sleep 3
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 8
+crashcheck "tablet start"; ui "13a-tablet"
+python3 scripts/ci_ui.py texts "shots/13a-tablet.xml" | grep -q "Domů" && note "Tablet: knihovna" "$(python3 scripts/ci_ui.py layout shots/13a-tablet.xml | cut -c1-300)" || fail "Tablet" "knihovna se nezobrazila"
+tap "Filmy" "13a-tablet" && sleep 3; ui "13b-tablet-filmy"
+tap "Pel" "13b-tablet-filmy" && sleep 3; ui "13c-tablet-detail"
+tap "Přehrát" "13c-tablet-detail" && sleep 10; crashcheck "tablet přehrávání"; ui "13d-tablet-hraje"
+VB=$(python3 scripts/ci_ui.py vbounds shots/13d-tablet-hraje.xml)
+SZ=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); SH=${SZ#*x}
+if [ -n "$VB" ]; then
+    set -- $VB; VH=$(( $4 - $2 ))
+    note "Tablet: video" "plocha $VB, výška $VH z $SH px ($(( 100 * VH / SH )) %)"
+    [ $(( 100 * VH / SH )) -le 65 ] || fail "Tablet: video" "video zabírá $(( 100 * VH / SH )) % výšky (čekáno ≤ 65 %)"
+else
+    fail "Tablet: video" "plocha videa nenalezena"
+fi
+python3 scripts/ci_ui.py texts "shots/13d-tablet-hraje.xml" | grep -q "Pelisky" && note "Tablet: detail pod videem" "ok" || fail "Tablet: detail" "pod videem není detail"
+P=$(python3 scripts/ci_img.py "shots/13d-tablet-hraje.png" top 2>/dev/null || echo 0); note "Tablet: obraz" "barevná plocha nahoře $P %"
+adb shell wm size reset; adb shell wm density reset
+
 CR=$(adb shell run-as $PKG cat files/crash.txt 2>/dev/null)
 [ -n "$CR" ] && fail "crash.txt" "$CR"
 LIB=$(adb shell run-as $PKG ls -la files 2>/dev/null)

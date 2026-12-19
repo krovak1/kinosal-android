@@ -50,6 +50,15 @@ def main():
                     print((x1 + x2) // 2, y1 + (y2 - y1) // 3)
                     return
         print("")
+    elif cmd == "vbounds":
+        for n in ns:
+            c = n.get("class") or ""
+            if "SurfaceView" in c or "TextureView" in c or "VLCVideoLayout" in c:
+                m = re.findall(r"\d+", n.get("bounds") or "")
+                if len(m) == 4:
+                    print(" ".join(m))
+                    return
+        print("")
     elif cmd == "find":
         want = sys.argv[3].lower()
         # 4. argument „last“ = poslední shoda (např. složka „Filmy“, ne záložka „Filmy“ nahoře)
