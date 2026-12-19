@@ -317,6 +317,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         discovery.stop()
     }
 
+    /** Více složek najednou → jeden zdroj na složku, pak jedna aktualizace knihovny. */
+    fun addFoundSources(list: List<SmbSource>) {
+        if (list.isEmpty()) return
+        list.forEach { store.saveSource(it) }
+        SmbPool.reset()
+        discovery.stop()
+        message = if (list.size == 1) "Přidán zdroj ${list[0].name}" else "Přidáno ${list.size} zdrojů"
+        scan()
+    }
+
     fun bump() {
         version++
     }

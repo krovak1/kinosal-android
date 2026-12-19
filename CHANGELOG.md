@@ -1,5 +1,9 @@
 # Změny
 
+## 2.1.0
+- **Výběr více složek najednou** při přidávání zdroje ze sítě: zaškrtněte složky (i celá sdílení, z různých úrovní)
+  a „Přidat označené“ – každá složka se přidá jako samostatný zdroj, knihovna se pak aktualizuje jednou
+
 ## 2.0.1
 - Zobrazení (Velké / Malé plakáty, Seznam, Kompaktní seznam) platí i na **Domů** (řady se zobrazí jako seznam
   s „Zobrazit vše“) a na stránce herce – dřív se měnily jen záložky Filmy a Seriály

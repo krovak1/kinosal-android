@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderShared
@@ -77,7 +78,8 @@ fun ServerRow(s: FoundServer, onClick: () -> Unit) {
  * [startWith] = rovnou přihlášení k vybranému serveru (karta „Přidat“ na Domů).
  */
 @Composable
-fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Unit, onPicked: (SmbSource) -> Unit) {
+fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Unit, onPickedMany: ((List<SmbSource>) -> Unit)? = null,
+                 onPicked: (SmbSource) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val servers by vm.discovery.servers.collectAsState()
@@ -98,6 +100,8 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var manualShare by remember { mutableStateOf("") }
+    // označené složky (sdílení/cesta) – lze vybrat víc najednou, i z různých úrovní a sdílení
+    val checked = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
 
     LaunchedEffect(Unit) {
         if (startWith == null && !running && servers.isEmpty()) vm.discover()
@@ -156,6 +160,19 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
         loadFolders()
     }
 
+    fun mk(sh: String, p: String): SmbSource {
+        val s = server!!
+        val label = s.title + "/" + sh + if (p.isNotEmpty()) "/" + p.substringAfterLast('/') else ""
+        return SmbSource("", label, s.ip, sh, p, if (guest) "" else user.trim(), if (guest) "" else pass,
+            domain.trim(), serverName = s.name)
+    }
+
+    fun addChecked() {
+        if (server == null || checked.isEmpty()) return
+        val list = checked.map { (sh, p) -> mk(sh, p) }
+        if (onPickedMany != null) onPickedMany(list) else list.forEach(onPicked)
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             when (step) {
@@ -209,11 +226,22 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                     if (error.isNotBlank()) Text(error, fontSize = 12.sp, color = Bad, modifier = Modifier.padding(vertical = 4.dp))
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(shares) { sh ->
-                            Row(Modifier.fillMaxWidth().clickable { openShare(sh) }.padding(vertical = 10.dp),
+                            val key = sh to ""
+                            Row(Modifier.fillMaxWidth().clickable { openShare(sh) }.padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
+                                    if (on) { if (key !in checked) checked.add(key) } else checked.remove(key)
+                                })
                                 Icon(Icons.Default.FolderShared, null, tint = Accent)
-                                Text(sh, modifier = Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium)
+                                Text(sh, modifier = Modifier.padding(start = 12.dp).weight(1f), fontWeight = FontWeight.Medium)
+                                Icon(Icons.Default.ChevronRight, "Otevřít", tint = Dim)
                             }
+                        }
+                    }
+                    if (checked.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Button(onClick = { addChecked() }, enabled = !busy) { Text("Přidat označené (${checked.size})") }
+                            TextButton(onClick = { checked.clear() }) { Text("Zrušit výběr") }
                         }
                     }
                     Text("Název sdílení ručně", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
@@ -227,7 +255,9 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                 // ---------------------------------------------------- výběr složky
                 else -> {
                     TextButton(onClick = { step = "shares" }) { Text("‹ Sdílení") }
-                    Text("Vyberte složku s videi", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Vyberte složky s videi", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Zaškrtnutím označíte víc složek najednou, klepnutím na název složku otevřete.",
+                        fontSize = 12.sp, color = Dim)
                     Text("smb://${server?.title}/$share" + if (path.isNotEmpty()) "/$path" else "", fontSize = 12.sp, color = Dim)
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
                     if (error.isNotBlank()) Text(error, fontSize = 12.sp, color = Bad)
@@ -242,21 +272,36 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                             }
                         }
                         items(folders) { f ->
-                            Row(Modifier.fillMaxWidth().clickable { path = if (path.isEmpty()) f else "$path/$f"; loadFolders() }
-                                .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val full = if (path.isEmpty()) f else "$path/$f"
+                            val key = share to full
+                            Row(Modifier.fillMaxWidth().clickable { path = full; loadFolders() }
+                                .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
+                                    if (on) { if (key !in checked) checked.add(key) } else checked.remove(key)
+                                })
                                 Icon(Icons.Default.Folder, null, tint = Accent)
-                                Text(f, modifier = Modifier.padding(start = 12.dp))
+                                Text(f, modifier = Modifier.padding(start = 12.dp).weight(1f))
+                                Icon(Icons.Default.ChevronRight, "Otevřít", tint = Dim)
                             }
                         }
                         if (!busy && folders.isEmpty() && error.isBlank()) item { Text("(žádné podsložky)", color = Dim, fontSize = 12.sp) }
                     }
-                    Button(onClick = {
-                        val s = server ?: return@Button
-                        val label = s.title + "/" + share + if (path.isNotEmpty()) "/" + path.substringAfterLast('/') else ""
-                        onPicked(SmbSource("", label, s.ip, share, path, if (guest) "" else user.trim(), if (guest) "" else pass,
-                            domain.trim(), serverName = s.name))
-                    }, enabled = !busy && error.isBlank(), modifier = Modifier.padding(top = 10.dp)) {
-                        Text("Vybrat tuto složku")
+                    if (checked.isNotEmpty()) {
+                        Text("Označeno: " + checked.joinToString(", ") { (sh, p) -> if (p.isEmpty()) sh else p.substringAfterLast('/') },
+                            fontSize = 12.sp, color = Dim, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                        if (checked.isNotEmpty()) {
+                            Button(onClick = { addChecked() }, enabled = !busy) { Text("Přidat označené (${checked.size})") }
+                            TextButton(onClick = { checked.clear() }) { Text("Zrušit výběr") }
+                        } else {
+                            Button(onClick = {
+                                if (server == null) return@Button
+                                onPicked(mk(share, path))
+                            }, enabled = !busy && error.isBlank()) {
+                                Text(if (path.isEmpty()) "Vybrat celé sdílení" else "Vybrat tuto složku")
+                            }
+                        }
                     }
                 }
             }

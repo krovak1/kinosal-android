@@ -207,7 +207,8 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
     }
     editSource?.let { s -> SourceDialog(vm, s, onDismiss = { editSource = null }) }
     if (newSource) SourceDialog(vm, null, onDismiss = { newSource = false })
-    if (netSheet) NetworkSheet(vm, onDismiss = { netSheet = false }) { picked ->
+    if (netSheet) NetworkSheet(vm, onDismiss = { netSheet = false },
+        onPickedMany = { vm.addFoundSources(it); netSheet = false }) { picked ->
         vm.addFoundSource(picked)
         netSheet = false
     }
@@ -281,7 +282,8 @@ fun SourceDialog(vm: AppVM, src: SmbSource?, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
     )
     if (searchNet) {
-        NetworkSheet(vm, onDismiss = { searchNet = false }) { picked ->
+        NetworkSheet(vm, onDismiss = { searchNet = false },
+            onPickedMany = { list -> vm.addFoundSources(list); searchNet = false; onDismiss() }) { picked ->
             name = picked.name; host = picked.host; share = picked.share; folder = picked.path
             user = picked.user; pass = picked.password; domain = picked.domain; serverName = picked.serverName
             status = ""

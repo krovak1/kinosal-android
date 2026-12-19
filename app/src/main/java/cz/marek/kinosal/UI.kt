@@ -428,7 +428,8 @@ private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) 
         if (noSources) DiscoveredCards(vm) { addFrom = it }
     }
     addFrom?.let { srv ->
-        NetworkSheet(vm, startWith = srv, onDismiss = { addFrom = null }) { picked ->
+        NetworkSheet(vm, startWith = srv, onDismiss = { addFrom = null },
+            onPickedMany = { vm.addFoundSources(it); addFrom = null }) { picked ->
             vm.addFoundSource(picked)
             addFrom = null
         }
