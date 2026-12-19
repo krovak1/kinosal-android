@@ -325,7 +325,7 @@ fun PlayerHost(vm: AppVM, full: Boolean, modifier: Modifier = Modifier) {
                             drag?.let { f -> if (dur > 0) vm.seekTo((f * dur).toLong()) }
                             drag = null
                         },
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = AccentDark,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Accent,
                             inactiveTrackColor = Color(0x55FFFFFF)),
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(if (small) 28.dp else 40.dp),
                     )

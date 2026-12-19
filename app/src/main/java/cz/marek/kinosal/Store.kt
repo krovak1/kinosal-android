@@ -47,8 +47,12 @@ class Store(context: Context) {
         get() = prefs.getString("language", "cs-CZ") ?: "cs-CZ"
         set(v) = prefs.edit().putString("language", v).apply()
     var theme: String
-        get() = prefs.getString("theme", "system") ?: "system"
+        get() = prefs.getString("theme", "dark") ?: "dark"
         set(v) = prefs.edit().putString("theme", v).apply()
+    /** Zobrazení knihovny: grid (velké plakáty) | small (malé) | list (seznam) | compact (jen text). */
+    var viewMode: String
+        get() = prefs.getString("view_mode", "grid") ?: "grid"
+        set(v) = prefs.edit().putString("view_mode", v).apply()
     var autoplayNext: Boolean
         get() = prefs.getBoolean("autoplay_next", true)
         set(v) = prefs.edit().putBoolean("autoplay_next", v).apply()

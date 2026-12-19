@@ -1,5 +1,12 @@
 # Změny
 
+## 2.0.0
+- **Nový vzhled podle TV Watch 4.0**: motivy **Tmavý, Světlý, Mušle** (perleťový přechod), stejné barvy jako
+  TV Watch, Stahovač, Strážce a Čistič; přepínač motivu v horní liště (ikona palety) a v Nastavení
+- Horní lišta jako TV Watch: hledání se rozbalí z ikony lupy, zaoblené řádky a karty
+- **Zobrazení knihovny**: Velké plakáty, Malé plakáty, **Seznam** (malý plakát, rok, hodnocení, délka, žánry,
+  průběh) a **Kompaktní seznam** (jen text) – ikona v horní liště, Řazení a filtry nebo Nastavení
+
 ## 1.7.0
 - **Tablet a Android TV**: bez otevřeného detailu je knihovna přes celou šířku (víc plakátů vedle sebe);
   po výběru filmu knihovna vlevo a vpravo video s detailem. Video nahoře zabere nejvýš ~58 % výšky,

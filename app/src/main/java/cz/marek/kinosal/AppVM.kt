@@ -46,6 +46,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>()
     var tab by mutableIntStateOf(0)
     var query by mutableStateOf("")
+    var viewMode by mutableStateOf(store.viewMode)
+        private set
+    fun setView(m: String) { viewMode = m; store.viewMode = m }
     var sortMovies by mutableIntStateOf(store.getInt("sort_movies", 0))
     var sortShows by mutableIntStateOf(store.getInt("sort_shows", 0))
     var filterState by mutableIntStateOf(store.getInt("filter_state", 0))

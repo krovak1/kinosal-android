@@ -71,6 +71,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.ViewHeadline
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -157,7 +165,8 @@ fun App(vm: AppVM) {
         return
     }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         Box(Modifier.fillMaxSize()) {
             val playerOn = vm.playerMode != "hidden" && vm.current != null
             if (vm.inPip || (playerOn && vm.playerMode == "full")) {
@@ -253,19 +262,56 @@ fun MainPane(
     onAddSource: () -> Unit,
 ) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CompactSearch(vm.query, { vm.query = it }, Modifier.weight(1f))
-            val active = (if (vm.filterState > 0) 1 else 0) + (if (vm.filterGenre != null) 1 else 0)
-            IconButton(onClick = onFilter) {
-                BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
-                    Icon(Icons.Default.FilterList, "Řazení a filtry", tint = if (active > 0) Accent else Dim)
+        // horní lišta jako TV Watch 4.0: hledání se rozbalí z ikony, vedle zobrazení, filtry, motiv, nastavení
+        var searchOpen by remember { mutableStateOf(vm.query.isNotEmpty()) }
+        var viewMenu by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searchOpen) {
+                val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                CompactSearch(vm.query, { vm.query = it }, Modifier.weight(1f).focusRequester(fr))
+                IconButton(onClick = { vm.query = ""; searchOpen = false }) { Icon(Icons.Default.Close, "Zavřít hledání", tint = Dim) }
+            } else {
+                Text("Kinosál", fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Clip,
+                    modifier = Modifier.weight(1f).padding(start = 6.dp))
+                IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Hledat", tint = Dim) }
+                Box {
+                    IconButton(onClick = { viewMenu = true }) {
+                        Icon(when (vm.viewMode) {
+                            "small" -> Icons.Default.Apps
+                            "list" -> Icons.AutoMirrored.Filled.ViewList
+                            "compact" -> Icons.Default.ViewHeadline
+                            else -> Icons.Default.GridView
+                        }, "Zobrazení", tint = Dim)
+                    }
+                    DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                        VIEW_MODES.forEach { (k, n) ->
+                            DropdownMenuItem(text = { Text(n, fontWeight = if (vm.viewMode == k) FontWeight.Bold else FontWeight.Normal) },
+                                onClick = { vm.setView(k); viewMenu = false },
+                                leadingIcon = {
+                                    Icon(when (k) {
+                                        "small" -> Icons.Default.Apps
+                                        "list" -> Icons.AutoMirrored.Filled.ViewList
+                                        "compact" -> Icons.Default.ViewHeadline
+                                        else -> Icons.Default.GridView
+                                    }, null, tint = if (vm.viewMode == k) Accent else Dim)
+                                })
+                        }
+                    }
                 }
+                val active = (if (vm.filterState > 0) 1 else 0) + (if (vm.filterGenre != null) 1 else 0)
+                IconButton(onClick = onFilter) {
+                    BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
+                        Icon(Icons.Default.FilterList, "Řazení a filtry", tint = if (active > 0) Accent else Dim)
+                    }
+                }
+                IconButton(onClick = { if (vm.scanning) vm.cancelScan() else vm.scan() }) {
+                    if (vm.scanning) Icon(Icons.Default.Stop, "Zastavit", tint = Accent)
+                    else Icon(Icons.Default.Refresh, "Aktualizovat knihovnu", tint = Dim)
+                }
+                IconButton(onClick = { vm.setTheme(nextTheme(vm.themeMode)) }) { Icon(Icons.Default.Palette, "Motiv", tint = Dim) }
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Nastavení", tint = Dim) }
             }
-            IconButton(onClick = { if (vm.scanning) vm.cancelScan() else vm.scan() }) {
-                if (vm.scanning) Icon(Icons.Default.Stop, "Zastavit", tint = Accent)
-                else Icon(Icons.Default.Refresh, "Aktualizovat knihovnu", tint = Dim)
-            }
-            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Nastavení", tint = Dim) }
         }
         TabRow(selectedTabIndex = vm.tab, containerColor = Color.Transparent) {
             listOf("Domů", "Filmy", "Seriály", "Složky").forEachIndexed { i, t ->
@@ -434,15 +480,101 @@ fun PosterGrid(vm: AppVM, items: List<PosterItem>?, empty: String) {
             }
             return@PullToRefreshBox
         }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(posterMin()),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            posterItems(vm, items)
+        val mode = vm.viewMode
+        when (mode) {
+            "list", "compact" -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 96.dp),
+            ) {
+                items(items, key = { it.key }) { it ->
+                    if (mode == "list") ListRowItem(it, onClick = { openItem(vm, it) }, onLong = { vm.contextItem = it })
+                    else CompactRowItem(it, onClick = { openItem(vm, it) }, onLong = { vm.contextItem = it })
+                }
+            }
+            else -> {
+                val min = if (mode == "small") posterMin() * 0.7f else posterMin()
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(min),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (mode == "small") 8.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (mode == "small") 8.dp else 12.dp),
+                ) {
+                    items(items, key = { it.key }) { it ->
+                        PosterCard(it, Modifier.fillMaxWidth(), onClick = { openItem(vm, it) }, onLong = { vm.contextItem = it },
+                            small = mode == "small")
+                    }
+                }
+            }
         }
+    }
+}
+
+/** Režimy zobrazení knihovny (Nastavení i Řazení a filtry). */
+val VIEW_MODES = listOf("grid" to "Velké plakáty", "small" to "Malé plakáty", "list" to "Seznam", "compact" to "Kompaktní seznam")
+
+private fun infoLine(item: PosterItem): String = buildList {
+    if (item.year > 0) add(item.year.toString())
+    if (item.vote > 0) add("★ %.1f".format(item.vote).replace('.', ','))
+    if (item.runtime > 0) add(if (item.runtime >= 60) "${item.runtime / 60} h ${item.runtime % 60} min" else "${item.runtime} min")
+}.joinToString(" · ").ifBlank { item.subtitle }
+
+/** Řádek seznamu: malý plakát, název, rok · hodnocení · délka, žánry, průběh (jako řádek kanálu v TV Watch 4.0). */
+@Composable
+fun ListRowItem(item: PosterItem, onClick: () -> Unit, onLong: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+            .focusHighlight().combinedClickable(onClick = onClick, onLongClick = onLong)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(54.dp, 81.dp).clip(RoundedCornerShape(10.dp)).background(Surface2)) {
+            if (item.image != null) AsyncImage(Tmdb.img(item.image, "w154"), null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize())
+            else Text(item.title.take(2).uppercase(), color = Dim, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+            if (item.watched) {
+                Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(16.dp).clip(CircleShape).background(Accent),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, "Zhlédnuto", tint = Color.White, modifier = Modifier.size(11.dp))
+                }
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(infoLine(item), fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.genres.isNotEmpty()) {
+                Text(item.genres.take(3).joinToString(" · "), fontSize = 12.sp, color = Dim, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (item.progress > 0f && item.progress < 1f) {
+                Box(Modifier.padding(top = 6.dp).fillMaxWidth(0.6f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Surface2)) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress).background(Accent))
+                }
+            }
+        }
+        if (item.badge.isNotEmpty()) {
+            Text(item.badge, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Accent).padding(horizontal = 7.dp, vertical = 2.dp))
+        }
+    }
+}
+
+/** Kompaktní řádek: jen text (hodí se pro velké knihovny a rychlé hledání očima). */
+@Composable
+fun CompactRowItem(item: PosterItem, onClick: () -> Unit, onLong: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp).clip(RoundedCornerShape(10.dp))
+            .focusHighlight().combinedClickable(onClick = onClick, onLongClick = onLong)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(
+            when { item.watched -> Accent; item.progress > 0f -> Accent.copy(alpha = 0.45f); else -> Surface2 }))
+        Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 10.dp))
+        if (item.badge.isNotEmpty()) Text(item.badge + "  ", fontSize = 12.sp, color = Accent, fontWeight = FontWeight.Bold)
+        if (item.year > 0) Text(item.year.toString(), fontSize = 12.sp, color = Dim)
+        if (item.vote > 0) Text("  ★ %.1f".format(item.vote).replace('.', ','), fontSize = 12.sp, color = Dim)
     }
 }
 
@@ -457,13 +589,13 @@ fun LazyGridScope.header(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun PosterCard(item: PosterItem, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit = {}) {
+fun PosterCard(item: PosterItem, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit = {}, small: Boolean = false) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     Column(modifier.combinedClickable(interactionSource = src, indication = null, onClick = onClick, onLongClick = onLong)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Surface2)
-                .then(if (focused) Modifier.border(BorderStroke(3.dp, Accent), RoundedCornerShape(8.dp)) else Modifier),
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Surface2)
+                .then(if (focused) Modifier.border(BorderStroke(3.dp, Accent), RoundedCornerShape(12.dp)) else Modifier),
         ) {
             if (item.image != null) {
                 AsyncImage(model = Tmdb.img(item.image, "w342"), contentDescription = item.title,
@@ -490,9 +622,9 @@ fun PosterCard(item: PosterItem, modifier: Modifier, onClick: () -> Unit, onLong
                         .background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp))
             }
         }
-        Text(item.title, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp))
-        if (item.subtitle.isNotBlank()) {
+        Text(item.title, fontWeight = FontWeight.Medium, fontSize = if (small) 11.sp else 13.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        if (item.subtitle.isNotBlank() && !small) {
             Text(item.subtitle, fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -570,7 +702,8 @@ fun SmallProgress() {
 
 @Composable
 fun ListPoster(item: PosterItem, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().focusHighlight().combinedClickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp).clip(RoundedCornerShape(14.dp))
+        .focusHighlight().combinedClickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp, 69.dp).clip(RoundedCornerShape(6.dp)).background(Surface2)) {
             if (item.image != null) AsyncImage(Tmdb.img(item.image, "w92"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

@@ -135,8 +135,14 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
 
             Sect("Vzhled")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Podle systému" to "system", "Tmavý" to "dark", "Světlý" to "light").forEach { (n, c) ->
+                (PALETTES.map { it.label to it.key } + ("Podle systému" to "system")).forEach { (n, c) ->
                     FilterChip(selected = vm.themeMode == c, onClick = { vm.setTheme(c) }, label = { Text(n) })
+                }
+            }
+            Text("Zobrazení knihovny", fontSize = 13.sp, color = Dim)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VIEW_MODES.forEach { (k, n) ->
+                    FilterChip(selected = vm.viewMode == k, onClick = { vm.setView(k) }, label = { Text(n) })
                 }
             }
 
@@ -302,6 +308,12 @@ fun FilterSheet(vm: AppVM, onDismiss: () -> Unit) {
                 TextButton(onClick = { vm.saveFilter(0); vm.filterGenre = null; vm.saveSort(vm.tab, 0) }) { Text("Vynulovat") }
             }
             if (vm.tab == 0) Text("Řazení a filtry platí pro záložky Filmy a Seriály.", color = Dim, fontSize = 12.sp)
+            Sect("Zobrazení")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VIEW_MODES.forEach { (k, n) ->
+                    FilterChip(selected = vm.viewMode == k, onClick = { vm.setView(k) }, label = { Text(n) })
+                }
+            }
             Sect("Řazení")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Library.SORTS.forEachIndexed { i, t ->
