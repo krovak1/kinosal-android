@@ -64,7 +64,8 @@ playcheck() {
         note "Přehrávání OK ($1)" "čas na videu: $(echo "$t" | grep -oE '[0-9]+:[0-9]{2}' | head -2 | tr '\n' ' ')"
     else
         fail "Přehrávání neběží ($1)" "na videu není čas ani chyba: $t"
-        note "Log přehrávače" "$(adb logcat -d | grep -i -E 'Kinosal|VLC|libvlc|smb2|Samba|SMB' | tail -25)"
+        note "Rozložení ($1)" "$(python3 scripts/ci_ui.py layout shots/$1.xml | cut -c1-700)"
+        note "Log přehrávače" "$(adb logcat -d -s KinosalVLC:I Kinosal:I AndroidRuntime:E | tail -20 | tr '\n' ' ')"
     fi
 }
 

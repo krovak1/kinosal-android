@@ -266,6 +266,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
 
     fun attach(v: VLCVideoLayout) {
         if (layout === v) return
+        log("attach (čeká přehrání=$pendingPlay)")
         val old = layout
         if (old != null) {
             videoOffNow()
@@ -305,6 +306,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
 
     fun detach(v: VLCVideoLayout) {
         if (layout !== v) return
+        log("detach")
         videoOffNow()
         v.removeOnLayoutChangeListener(relayout)
         try { mp.detachViews() } catch (_: Throwable) {}
@@ -364,6 +366,7 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         try { mp.setRate(rate) } catch (_: Throwable) {}
         try { mp.setSpuDelay(spuDelayMs * 1000); mp.setAudioDelay(audioDelayMs * 1000) } catch (_: Throwable) {}
         if (layout != null) mp.play() else pendingPlay = true
+        log("play → ${if (layout != null) "hned" else "až po připojení plochy"}")
     }
 
     val time: Long get() = try { if (mp.time > 0) mp.time else lastTime } catch (_: Throwable) { lastTime }
