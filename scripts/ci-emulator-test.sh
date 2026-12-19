@@ -21,7 +21,8 @@ tap() {     # $1 = text, $2 = krok, $3 = „last“ (poslední shoda)
 }
 crashcheck() {   # $1 = krok
     local f; f=$(adb logcat -d -b crash 2>/dev/null; adb logcat -d 2>/dev/null | grep -A 30 "FATAL EXCEPTION" | head -60)
-    if echo "$f" | grep -q "$PKG\|FATAL"; then
+    # jen pády naší aplikace (uiautomator občas sám spadne na NullPointerException – to není chyba aplikace)
+    if echo "$f" | grep -q "Process: $PKG"; then
         # jen podstatné řádky: výjimky, „Caused by“ a místa v našem kódu
         local key; key=$(echo "$f" | grep -E "Caused by|Exception|Error|at cz\.marek" | grep -v "^--" | awk '!seen[$0]++' | head -14)
         fail "PÁD po kroku $1" "$key"
