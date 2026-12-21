@@ -93,11 +93,149 @@ class Scanner(
     // ============================================================ 2) rozpoznání
     private fun search(kind: String, title: String, year: Int?): Tmdb.SearchHit? {
         val k = "$kind|${NameParser.normalize(title)}|$year"
-        if (searchCache.containsKey(k)) return searchCache[k]
-        val res = if (kind == "movie") tmdb.searchMovie(title, year) else tmdb.searchTv(title, year)
-        val hit = tmdb.pick(res, title, year)
-        searchCache[k] = hit
+        if (!searchCache.containsKey(k)) {
+            val prev = lastCands
+            lastCands = emptyList()
+            searchCache[k] = if (kind == "movie") matchMovie(title, year) else bestOf("tv", Recognize.asSeries(Recognize.analyze(title)), year)
+            candCache[k] = lastCands
+            lastCands = prev
+        }
+        lastCands = candCache[k].orEmpty() + lastCands
+        return searchCache[k]
+    }
+
+    // ------------------------------------------------------------ chytré rozpoznání
+    private val qCache = HashMap<String, List<Tmdb.SearchHit>>()
+    private val altCache = HashMap<String, List<String>>()
+    private val partsCache = HashMap<Int, List<Tmdb.SearchHit>>()
+    private val candCache = HashMap<String, List<Pair<Tmdb.SearchHit, Double>>>()
+    private var lastCands: List<Pair<Tmdb.SearchHit, Double>> = emptyList()
+    private var series: MutableList<Pair<Recognize.Info, Int>>? = null
+
+    private fun q(kind: String, q: String, y: Int?) = qCache.getOrPut("$kind|$q|$y") {
+        if (kind == "movie") tmdb.searchMovie(q, y) else tmdb.searchTv(q, y)
+    }
+
+    private fun bestOf(kind: String, info: Recognize.Info, year: Int?): Tmdb.SearchHit? {
+        if (info.full.isEmpty()) return null
+        val r = Recognize.best(info, year, { a, b -> q(kind, a, b) },
+            { h -> altCache.getOrPut("$kind|${h.id}") { tmdb.otherTitles(kind, h.id) } })
+        lastCands = lastCands + r.candidates
+        return r.hit
+    }
+
+    /** Id kolekce filmu (uložené v metadatech, jinak z TMDB). */
+    fun collectionOf(movieId: Int, online: Boolean = true): Int? {
+        store.metaRaw("col:movie:$movieId")?.let { return it.optInt("c").takeIf { c -> c > 0 } }
+        if (!online || !tmdbOk) return null
+        val c = tmdb.collectionId(movieId)
+        store.putMeta("col:movie:$movieId", org.json.JSONObject().put("c", c ?: 0))
+        return c
+    }
+
+    private fun parts(cid: Int) = partsCache.getOrPut(cid) { tmdb.collectionParts(cid) }
+
+    private fun knownSeries(): MutableList<Pair<Recognize.Info, Int>> {
+        series?.let { return it }
+        val out = ArrayList<Pair<Recognize.Info, Int>>()
+        store.allMedia().filter { it.kind == "movie" && it.tmdbId != null && it.matchState in setOf("manual", "matched") && it.titleGuess.isNotBlank() }
+            .distinctBy { it.titleGuess to it.tmdbId }.forEach { m ->
+                val a = Recognize.analyze(m.titleGuess)
+                val c = collectionOf(m.tmdbId!!, online = false)
+                if (a.base.isNotEmpty() && c != null) out += a to c
+            }
+        series = out
+        return out
+    }
+
+    /** „Bigman 3“ / „ace vtura1“ → správný díl kolekce, s tolerancí překlepů a překladů. */
+    fun matchMovie(title: String, year: Int?): Tmdb.SearchHit? {
+        val info = Recognize.analyze(title)
+        if (info.full.isEmpty()) return null
+        val n = info.num
+        if (n != null) {
+            for ((a, cid) in knownSeries()) if (Recognize.sameSeries(a, info)) {
+                val ps = parts(cid)
+                if (n <= ps.size) return ps[n - 1]
+            }
+        }
+        var hit = bestOf("movie", info, year) ?: return null
+        if (n != null) {
+            val cid = try { collectionOf(hit.id) } catch (e: TmdbException) { throw e } catch (e: Exception) { null }
+            if (cid != null) {
+                knownSeries() += info to cid
+                if (Recognize.numIn(hit.title) != n && Recognize.numIn(hit.original) != n) {
+                    val ps = parts(cid)
+                    if (n <= ps.size) hit = ps[n - 1]
+                }
+            }
+        }
         return hit
+    }
+
+    private fun saveSuggestions(mediaId: Long, title: String) {
+        val info = Recognize.analyze(title)
+        val arr = org.json.JSONArray()
+        lastCands.distinctBy { it.first.kind to it.first.id }
+            .map { (h, _) -> h to maxOf(Recognize.similarity(info, h.title), Recognize.similarity(info, h.original)) }
+            .sortedByDescending { it.second }.take(5).forEach { (h, sim) ->
+                arr.put(org.json.JSONObject().put("kind", h.kind).put("id", h.id).put("title", h.title)
+                    .put("original", h.original).put("year", h.year).put("poster", h.posterPath ?: "")
+                    .put("sim", Math.round(sim * 100) / 100.0))
+            }
+        store.putMeta("sugg:$mediaId", org.json.JSONObject().put("list", arr))
+    }
+
+    // ------------------------------------------------------------ po ruční opravě: další díly téže řady
+    private fun fileInfo(m: MediaFile): Recognize.Info =
+        if (m.kind == "movie" && m.titleGuess.isNotBlank()) Recognize.analyze(m.titleGuess)
+        else Recognize.analyze(m.fileName.substringBeforeLast('.'))
+
+    private val SXE_ANY = Regex("(?i)s\\d{1,2}[ ._-]*e\\d{1,3}|\\d{1,2}x\\d{2,3}")
+
+    /** Opravím „Bigman 1“ → přiřadí se i Bigman 2–6. Vrací (počet, úlohy pro metadata). */
+    fun propagate(ids: List<Long>, kind: String, tmdbId: Int, title: String): Pair<Int, List<Pair<String, Int>>> {
+        val first = store.media(ids.first()) ?: return 0 to emptyList()
+        val info = fileInfo(first)
+        if (info.base.isEmpty()) return 0 to emptyList()
+        val cands = store.allMedia().filter { it.id !in ids && it.matchState != "manual" && !SXE_ANY.containsMatchIn(it.fileName) }
+            .map { it to fileInfo(it) }.filter { (_, a) -> a.num != null && Recognize.sameSeries(a, info) }
+        if (cands.isEmpty()) return 0 to emptyList()
+        if (kind == "movie") {
+            val cid = collectionOf(tmdbId) ?: return 0 to emptyList()
+            val ps = parts(cid)
+            val pIds = ps.map { it.id }
+            var k = info.num
+            val off: Int
+            if (tmdbId in pIds) {
+                val j = pIds.indexOf(tmdbId)
+                if (k == null) k = j + 1
+                off = j - (k - 1)
+            } else if (k != null) off = 0 else return 0 to emptyList()
+            val jobs = LinkedHashSet<Pair<String, Int>>()
+            var n = 0
+            for ((m, a) in cands) {
+                val idx = a.num!! - 1 + off
+                if (idx in ps.indices) {
+                    store.assignMovie(listOf(m.id), ps[idx].id)
+                    jobs += "movie" to ps[idx].id
+                    n++
+                }
+            }
+            return n to jobs.toList()
+        }
+        store.assignShow(cands.map { it.first.id }, tmdbId, title)
+        for ((m, a) in cands) store.update(m.id) { it.copy(season = it.season ?: 1, episode = a.num) }
+        return cands.size to listOf("tv" to tmdbId)
+    }
+
+    /** Po vylepšení rozpoznávání zkusit znovu, co se dřív nepodařilo. */
+    fun retryFailed() {
+        if (store.getInt("recognize_version", 1) >= Recognize.VERSION) return
+        store.allMedia().filter { it.matchState == "failed" }.forEach { m ->
+            store.updateIfState(m.id, "failed") { it.copy(matchState = "new") }
+        }
+        store.putInt("recognize_version", Recognize.VERSION)
     }
 
     private fun ensureMeta(kind: String, id: Int) {
@@ -155,13 +293,25 @@ class Scanner(
             if (cancelled()) return
             val cur = store.media(r.id) ?: return@forEachIndexed
             if (cur.matchState != "new") return@forEachIndexed   // mezitím ručně opraveno
-            val p = parseRow(r, sib)
+            var p = parseRow(r, sib)
+            lastCands = emptyList()
             if (i % 5 == 0 || i == rows.size - 1) progress("Rozpoznávám (${i + 1}/${rows.size}): ${p.title}")
             var tmdbId: Int? = null
             var state = "new"
             if (tmdbOk) {
                 try {
                     var hit = search(if (p.kind == "movie") "movie" else "tv", p.title, p.year)
+                    if (hit == null && p.kind == "movie") {
+                        // „Bigman 3“ může být na TMDB seriál (TV filmy) → díl 3 1. řady
+                        val fi = Recognize.analyze(p.title)
+                        if (fi.num != null && fi.base.isNotEmpty()) {
+                            val tv = bestOf("tv", Recognize.Info(fi.base, fi.base, null, ""), null)
+                            if (tv != null && Recognize.similarity(fi, tv.title) >= Recognize.GOOD) {
+                                hit = tv
+                                p = NameParser.Parsed("episode", tv.title, null, 1, fi.num, fi.sub.ifEmpty { null })
+                            }
+                        }
+                    }
                     if (hit == null && p.kind == "episode") {
                         val dirs = r.relPath.split('/').dropLast(1).reversed()
                         for (d in dirs) {
@@ -172,11 +322,26 @@ class Scanner(
                             }
                         }
                     }
+                    if (hit == null && p.kind == "episode" && p.title.isNotBlank()) {
+                        // „Bigman/Bigman 3.avi“ nemusí být seriál – zkusit jako díl filmové řady
+                        val st = r.fileName.substringBeforeLast('.')
+                        val fi = Recognize.analyze(st)
+                        if (fi.num != null && !SXE_ANY.containsMatchIn(st)) {
+                            matchMovie(st, null)?.let { mh ->
+                                hit = mh
+                                p = NameParser.Parsed("movie", st, null, null, null)
+                            }
+                        }
+                    }
                     state = if (hit != null) "matched" else "failed"
-                    if (hit != null) {
-                        tmdbId = hit.id
-                        ensureMeta(if (p.kind == "movie") "movie" else "tv", hit.id)
-                    } else failed++
+                    val h = hit
+                    if (h != null) {
+                        tmdbId = h.id
+                        ensureMeta(if (p.kind == "movie") "movie" else "tv", h.id)
+                    } else {
+                        failed++
+                        try { saveSuggestions(r.id, p.title) } catch (_: Exception) {}
+                    }
                 } catch (e: TmdbException) {
                     errors += e.message ?: "TMDB"
                     tmdbOk = false                // dál už TMDB nezkoušet, položky zůstanou „new“
@@ -242,6 +407,7 @@ class Scanner(
     fun run(forceMeta: Boolean = false) {
         scanSources()
         reclassify()
+        retryFailed()
         matchNew()
         fetchMeta(forceMeta)
         store.save()

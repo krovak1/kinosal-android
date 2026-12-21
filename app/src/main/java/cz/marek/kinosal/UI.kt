@@ -399,6 +399,13 @@ fun HomeTab(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
             if (h.movies.isNotEmpty()) item(key = "movies") { Shelf(vm, "Nově přidané filmy", h.movies) }
             if (h.shows.isNotEmpty()) item(key = "shows") { Shelf(vm, "Nově přidané seriály", h.shows) }
             if (h.unmatched.isNotEmpty()) item(key = "unmatched") { Shelf(vm, "Nerozpoznané", h.unmatched) }
+            if (h.unmatched.isNotEmpty()) item(key = "sugg") {
+                var show by remember { mutableStateOf(false) }
+                Button(onClick = { show = true }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text("✨  Návrhy shod pro nerozpoznané")
+                }
+                if (show) SuggestDialog(vm) { show = false }
+            }
         }
     }
 }

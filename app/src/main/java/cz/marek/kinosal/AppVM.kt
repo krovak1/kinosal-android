@@ -403,6 +403,22 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (kind == "movie") tmdb().searchMovie(query, year) else tmdb().searchTv(query, year)
     }
 
+    /** Přímé + chytré hledání (překlepy, slepená slova, SK/EN názvy); druhá hodnota = nejpravděpodobnější. */
+    suspend fun smartSearch(query: String, year: Int?, kind: String): Pair<List<Tmdb.SearchHit>, Set<Int>> =
+        withContext(Dispatchers.IO) {
+            val t = tmdb()
+            val fn: (String, Int?) -> List<Tmdb.SearchHit> = { q, y -> if (kind == "movie") t.searchMovie(q, y) else t.searchTv(q, y) }
+            val direct = fn(query, year)
+            var info = Recognize.analyze(query)
+            if (kind == "tv") info = Recognize.asSeries(info)
+            val cands = try {
+                Recognize.best(info, year, fn, { h -> t.otherTitles(kind, h.id) }, maxQ = 8).candidates.map { it.first }
+            } catch (e: Exception) { emptyList() }
+            val top = cands.take(3)
+            val all = (top + direct + cands.drop(3)).distinctBy { it.id }
+            all to top.map { it.id }.toSet()
+        }
+
     suspend fun fetchMeta(kind: String, id: Int): Meta? = withContext(Dispatchers.IO) {
         val m = if (kind == "movie") tmdb().movie(id) else tmdb().tv(id)
         if (m != null) store.putMeta("$kind:$id", m.toJson())
@@ -475,6 +491,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** Opravit shodu / Najít v databázi – přepojí soubory na vybraný titul a hned stáhne data. */
     fun applyMatch(ids: List<Long>, kind: String, tmdbId: Int, title: String, fromScreen: Boolean) {
         if (ids.isEmpty()) return
+        val wasMovie = store.media(ids.first())?.kind == "movie"
         val target: Screen = if (kind == "movie") {
             store.assignMovie(ids, tmdbId)
             Screen.Movie(ids.first())
@@ -484,6 +501,63 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (fromScreen) replaceTop(target)
         bump()
         fetchNow(if (kind == "movie") "movie" else "tv", tmdbId)
+        if (kind == "movie" || wasMovie) propagateMatch(ids, kind, tmdbId, title)
+    }
+
+    /** Opravená shoda „Bigman 1“ → stejně i Bigman 2–6 (další díly kolekce). */
+    private fun propagateMatch(ids: List<Long>, kind: String, tmdbId: Int, title: String) {
+        if (store.tmdbKey.isBlank()) return
+        bg.launch(Dispatchers.IO) {
+            val (n, jobs) = try { Scanner(store).propagate(ids, kind, tmdbId, title) } catch (e: Exception) { 0 to emptyList() }
+            if (n == 0) return@launch
+            store.save()
+            ui { message = "Opraveno i pro dalších $n souborů téže řady" }
+            withContext(Dispatchers.Main) { bump() }
+            jobs.forEach { (k, id) -> fetchNow(k, id) }
+        }
+    }
+
+    // ============================================================ návrhy shod
+    data class Suggestion(val kind: String, val id: Int, val title: String, val original: String, val year: String, val sim: Double) {
+        val label: String get() = buildString {
+            append(title); if (year.isNotBlank()) append(" ($year)")
+            if (original.isNotBlank() && original != title) append(" – $original")
+            if (kind == "tv") append(" · seriál")
+        }
+    }
+
+    class Pending(val media: MediaFile, val name: String, val options: List<Suggestion>)
+
+    fun suggestionsFor(mediaId: Long): List<Suggestion> {
+        val a = store.metaRaw("sugg:$mediaId")?.optJSONArray("list") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Suggestion(it.optString("kind", "movie"), it.optInt("id"), it.optString("title"), it.optString("original"),
+                it.optString("year"), it.optDouble("sim", 0.0))
+        }
+    }
+
+    fun pendingSuggestions(): List<Pending> {
+        val out = ArrayList<Pending>()
+        val shows = HashSet<String>()
+        for (m in store.allMedia().sortedBy { it.relPath }) {
+            val unmatched = (m.kind == "movie" && m.tmdbId == null && m.matchState != "new") ||
+                (m.kind == "episode" && m.showKey != null && store.show(m.showKey)?.tmdbId == null)
+            if (!unmatched) continue
+            if (m.kind == "episode" && !shows.add(m.showKey!!)) continue
+            val sg = suggestionsFor(m.id)
+            if (sg.isNotEmpty()) out += Pending(m, if (m.kind == "episode") "${m.titleGuess} (seriál)" else m.fileName, sg)
+        }
+        return out
+    }
+
+    fun applySuggestions(picks: List<Pair<MediaFile, Suggestion>>) {
+        for ((m, s) in picks) {
+            if (s.kind == "movie") store.assignMovie(listOf(m.id), s.id)
+            else store.assignShow(if (m.kind == "episode" && m.showKey != null) idsForShow(m.showKey) else listOf(m.id), s.id, s.title)
+        }
+        bump()
+        message = "Přiřazeno: ${picks.size}"
+        picks.map { (if (it.second.kind == "movie") "movie" else "tv") to it.second.id }.distinct().forEach { (k, id) -> fetchNow(k, id) }
     }
 
     fun saveOverride(key: String, o: Override?) {

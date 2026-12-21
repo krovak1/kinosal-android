@@ -106,6 +106,46 @@ class Tmdb(key: String, private val language: String = "cs-CZ", private val fall
         return res
     }
 
+    /** Názvy ve všech jazycích (slovenský, anglický…) + alternativní – pro rozpoznání. */
+    fun otherTitles(kind: String, id: Int): List<String> {
+        val d = get("/${if (kind == "movie") "movie" else "tv"}/$id", mapOf("append_to_response" to "translations,alternative_titles"))
+            ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        d.optJSONObject("translations")?.optJSONArray("translations")?.let { a ->
+            for (i in 0 until a.length()) {
+                val data = a.getJSONObject(i).optJSONObject("data") ?: continue
+                val n = data.optString("title").ifEmpty { data.optString("name") }
+                if (n.isNotBlank()) out += n
+            }
+        }
+        d.optJSONObject("alternative_titles")?.let { alt ->
+            for (key in listOf("titles", "results")) alt.optJSONArray(key)?.let { a ->
+                for (i in 0 until a.length()) a.getJSONObject(i).optString("title").takeIf { it.isNotBlank() }?.let { out += it }
+            }
+        }
+        return out.toList()
+    }
+
+    /** Id kolekce, do které film patří (nebo null). */
+    fun collectionId(movieId: Int): Int? =
+        get("/movie/$movieId", mapOf("language" to language))?.optJSONObject("belongs_to_collection")
+            ?.optInt("id")?.takeIf { it > 0 }
+
+    /** Díly kolekce seřazené podle premiéry. */
+    fun collectionParts(collectionId: Int): List<SearchHit> {
+        val d = get("/collection/$collectionId", mapOf("language" to language)) ?: return emptyList()
+        val a = d.optJSONArray("parts") ?: return emptyList()
+        val out = ArrayList<Pair<String, SearchHit>>()
+        for (i in 0 until a.length()) {
+            val r = a.getJSONObject(i)
+            val date = r.optString("release_date")
+            if (date.isBlank()) continue
+            out += date to SearchHit("movie", r.optInt("id"), r.optString("title"), r.optString("original_title"),
+                date.take(4), r.optStringOrNull("poster_path"), r.optString("overview"), r.optDouble("popularity", 0.0))
+        }
+        return out.sortedBy { it.first }.map { it.second }
+    }
+
     /** Nejlepší shoda: přesný název, rok, oblíbenost, pořadí. */
     fun pick(results: List<SearchHit>, title: String, year: Int?): SearchHit? {
         if (results.isEmpty()) return null

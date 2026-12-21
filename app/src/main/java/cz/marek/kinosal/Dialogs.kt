@@ -26,6 +26,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -356,6 +360,7 @@ fun FixMatchDialog(
     var year by remember { mutableStateOf(initialYear?.toString() ?: "") }
     var kind by remember { mutableStateOf(initialKind) }
     var results by remember { mutableStateOf<List<Tmdb.SearchHit>>(emptyList()) }
+    var stars by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var status by remember { mutableStateOf("") }
 
     fun go() {
@@ -367,8 +372,11 @@ fun FixMatchDialog(
         status = "Hledám…"
         scope.launch {
             try {
-                results = vm.search(q.trim(), year.toIntOrNull(), kind)
-                status = if (results.isEmpty()) "Nic nenalezeno – zkuste jiný (i anglický) název." else "Nalezeno: ${results.size}"
+                val (res, st) = vm.smartSearch(q.trim(), year.toIntOrNull(), kind)
+                results = res
+                stars = st
+                status = if (results.isEmpty()) "Nic nenalezeno – zkuste jiný (i anglický nebo slovenský) název."
+                else "Nalezeno: ${results.size}" + if (st.isNotEmpty()) " · ★ = nejpravděpodobnější" else ""
             } catch (e: Exception) {
                 status = "Chyba: ${e.message}"
             }
@@ -402,7 +410,8 @@ fun FixMatchDialog(
                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
                             Column(Modifier.padding(start = 10.dp)) {
-                                Text(if (r.year.isNotBlank()) "${r.title} (${r.year})" else r.title, fontWeight = FontWeight.Medium)
+                                Text((if (r.id in stars) "★ " else "") + (if (r.year.isNotBlank()) "${r.title} (${r.year})" else r.title),
+                                    fontWeight = FontWeight.Medium)
                                 if (r.original.isNotBlank() && r.original != r.title) Text(r.original, fontSize = 12.sp, color = Dim)
                                 if (r.overview.isNotBlank()) Text(r.overview, fontSize = 11.sp, color = Dim, maxLines = 2)
                             }
@@ -584,3 +593,60 @@ fun EditEpisodeDialog(vm: AppVM, show: Show, e: MediaFile, onDismiss: () -> Unit
 
 @Composable
 fun Gap() = Box(Modifier.padding(4.dp))
+
+
+// ======================================================================= návrhy shod
+@Composable
+fun SuggestDialog(vm: AppVM, onDismiss: () -> Unit) {
+    val pending = remember { vm.pendingSuggestions() }
+    val choice = remember { mutableStateMapOf<Long, Int>() }
+    val checked = remember {
+        mutableStateMapOf<Long, Boolean>().apply { pending.forEach { put(it.media.id, it.options.first().sim >= 0.62) } }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Návrhy shod") },
+        text = {
+            Column {
+                Text("Nejpravděpodobnější tituly pro nerozpoznané soubory. Zaškrtnuté se přiřadí, ťuknutím na titul vyberete jinou možnost.",
+                    fontSize = 12.sp, color = Dim)
+                if (pending.isEmpty()) Text("Žádné návrhy – vzniknou při dalším skenování knihovny.",
+                    modifier = Modifier.padding(top = 12.dp))
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(pending, key = { it.media.id }) { p ->
+                        var open by remember { mutableStateOf(false) }
+                        val sel = p.options[choice[p.media.id] ?: 0]
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked[p.media.id] == true, { checked[p.media.id] = it })
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, fontSize = 12.sp, color = Dim, maxLines = 1)
+                                Box {
+                                    Text("${sel.label}  ·  ${(sel.sim * 100).toInt()} %", fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clickable { open = true }.padding(vertical = 2.dp))
+                                    DropdownMenu(open, { open = false }) {
+                                        p.options.forEachIndexed { i, o ->
+                                            DropdownMenuItem(text = { Text("${o.label}  ·  ${(o.sim * 100).toInt()} %") }, onClick = {
+                                                choice[p.media.id] = i
+                                                checked[p.media.id] = true
+                                                open = false
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val n = checked.count { it.value }
+            Button(enabled = n > 0, onClick = {
+                vm.applySuggestions(pending.filter { checked[it.media.id] == true }
+                    .map { it.media to it.options[choice[it.media.id] ?: 0] })
+                onDismiss()
+            }) { Text("Použít ($n)") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Zavřít") } },
+    )
+}
