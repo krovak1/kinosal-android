@@ -107,8 +107,8 @@ class Library(private val store: Store) {
         val out = ArrayList<PosterItem>()
         store.allMedia().filter { it.kind == "movie" && it.tmdbId == null && it.matchState != "new" }.forEach {
             val sg = store.metaRaw("sugg:${it.id}")?.optJSONArray("list")?.optJSONObject(0)
-            val hint = sg?.let { o -> "\nMožná: ${o.optString("title")}" + o.optString("year").let { y -> if (y.isNotBlank()) " ($y)" else "" } } ?: ""
-            out += movieItem(it, prog[it.id]).copy(subtitle = it.fileName + hint)
+            val hint = sg?.let { o -> "Možná: ${o.optString("title")}" + o.optString("year").let { y -> if (y.isNotBlank()) " ($y)" else "" } + " · " } ?: ""
+            out += movieItem(it, prog[it.id]).copy(subtitle = hint + it.fileName)
         }
         val byShow = store.allMedia().filter { it.showKey != null }.groupBy { it.showKey!! }
         store.shows().filter { it.tmdbId == null }.forEach { s ->
