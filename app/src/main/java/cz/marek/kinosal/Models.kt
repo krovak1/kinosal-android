@@ -117,6 +117,9 @@ data class Meta(
     val directors: List<PersonRef> = emptyList(),
     val certification: String = "",
     val networks: List<String> = emptyList(),
+    val collectionId: Int = 0,              // kolekce TMDB (Matrix 1–3, Big Man…)
+    val collectionName: String = "",
+    val collectionPoster: String? = null,
 ) {
     fun toJson(): JSONObject {
         val c = JSONArray()
@@ -131,6 +134,8 @@ data class Meta(
             .put("runtime", runtime).put("vote", vote).put("poster_path", posterPath ?: JSONObject.NULL)
             .put("backdrop_path", backdropPath ?: JSONObject.NULL).put("cast", c).put("directors", d)
             .put("certification", certification).put("networks", JSONArray(networks))
+            .put("col", if (collectionId > 0) JSONObject().put("id", collectionId).put("name", collectionName)
+                .put("poster", collectionPoster ?: JSONObject.NULL) else JSONObject.NULL)
     }
 
     /** Ruční úpravy mají přednost před TMDB. */
@@ -168,6 +173,9 @@ data class Meta(
                 posterPath = o.optStringOrNull("poster_path"), backdropPath = o.optStringOrNull("backdrop_path"),
                 cast = cast, directors = dirs, certification = o.optString("certification"),
                 networks = o.optJSONArray("networks").toStringList(),
+                collectionId = o.optJSONObject("col")?.optInt("id") ?: 0,
+                collectionName = o.optJSONObject("col")?.optString("name") ?: "",
+                collectionPoster = o.optJSONObject("col")?.optStringOrNull("poster"),
             )
         }
     }
@@ -327,6 +335,7 @@ data class PosterItem(
     val genres: List<String> = emptyList(),
     val original: String = "",
     val position: Long = 0,
+    val collectionId: Int = 0,
 ) {
     val key: String get() = "$type:${mediaId ?: showKey ?: tmdbId}:${mediaType ?: ""}"
 }

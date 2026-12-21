@@ -382,7 +382,8 @@ class Scanner(
             if (cancelled()) return
             try {
                 val key = "$kind:$id"
-                if (force || !store.hasMeta(key)) {
+                // starší metadata filmů bez údaje o kolekci jednou doplnit (řada Kolekce na Domů)
+                if (force || !store.hasMeta(key) || (kind == "movie" && store.metaRaw(key)?.has("col") == false)) {
                     progress("Stahuji metadata (${i + 1}/${jobs.size})…")
                     val m = if (kind == "movie") tmdb.movie(id) else tmdb.tv(id)
                     if (m != null) store.putMeta(key, m.toJson())

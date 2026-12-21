@@ -63,7 +63,7 @@ class Library(private val store: Store) {
             tmdbId = m.tmdbId, progress = prog?.fraction?.takeIf { it < 1f } ?: 0f, watched = prog?.watched == true,
             inProgress = prog?.inProgress == true, year = info.year.toIntOrNull() ?: 0, vote = info.vote,
             runtime = info.runtime, added = m.added, lastWatched = prog?.updated ?: 0, genres = info.genres,
-            original = info.originalTitle,
+            original = info.originalTitle, collectionId = info.collectionId,
         )
     }
 
@@ -100,6 +100,21 @@ class Library(private val store: Store) {
         val prog = store.allProgress()
         val byShow = store.allMedia().filter { it.showKey != null }.groupBy { it.showKey!! }
         return store.shows().mapNotNull { s -> byShow[s.key]?.let { showItem(s, it, prog) } }
+    }
+
+    /** Kolekce s aspoň dvěma filmy v knihovně. */
+    fun collections(movies: List<PosterItem> = movies()): List<PosterItem> {
+        val names = HashMap<Int, Pair<String, String?>>()
+        store.allMedia().filter { it.kind == "movie" && it.tmdbId != null }.distinctBy { it.tmdbId }.forEach { m ->
+            store.movieMeta(m.tmdbId)?.takeIf { it.collectionId > 0 }?.let { names[it.collectionId] = it.collectionName to it.collectionPoster }
+        }
+        return movies.filter { it.collectionId > 0 }.groupBy { it.collectionId }.filter { it.value.size >= 2 }
+            .map { (cid, list) ->
+                val (name, poster) = names[cid] ?: ("" to null)
+                PosterItem(type = "collection", title = name.ifBlank { list.first().title }, subtitle = "${list.size} filmů",
+                    image = poster ?: list.minByOrNull { it.year }?.image, tmdbId = cid, collectionId = cid,
+                    added = list.maxOf { it.added }, watched = list.all { it.watched })
+            }.sortedByDescending { it.added }
     }
 
     fun unmatched(): List<PosterItem> {
@@ -227,8 +242,9 @@ class Library(private val store: Store) {
             else -> items.sortedByDescending { it.added }
         }
 
-        fun filter(items: List<PosterItem>, state: Int, genre: String?, query: String): List<PosterItem> {
+        fun filter(items: List<PosterItem>, state: Int, genre: String?, query: String, collection: Int = 0): List<PosterItem> {
             var r = items
+            if (collection > 0) r = r.filter { it.collectionId == collection }.sortedBy { if (it.year > 0) it.year else 9999 }
             when (state) {
                 1 -> r = r.filter { !it.watched }
                 2 -> r = r.filter { it.inProgress }

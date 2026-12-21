@@ -38,6 +38,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Checkbox
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
@@ -345,14 +351,23 @@ fun MainPane(
                     val sortIdx = if (shows) vm.sortShows else vm.sortMovies
                     val fState = vm.filterState
                     val fGenre = vm.filterGenre
-                    val items by produceState<List<PosterItem>?>(null, v, vm.tab, sortIdx, fState, fGenre) {
+                    val fCol = if (shows) 0 else vm.filterCollection?.first ?: 0
+                    val items by produceState<List<PosterItem>?>(null, v, vm.tab, sortIdx, fState, fGenre, fCol) {
                         value = withContext(Dispatchers.Default) {
                             val all = if (shows) vm.lib.shows() else vm.lib.movies()
                             val (_, key, desc) = Library.SORTS[sortIdx.coerceIn(0, Library.SORTS.size - 1)]
-                            Library.sort(Library.filter(all, fState, fGenre, ""), key, desc)
+                            val f = Library.filter(all, fState, fGenre, "", fCol)
+                            if (fCol > 0) f else Library.sort(f, key, desc)      // kolekce podle roku
                         }
                     }
                     Column {
+                        val col = vm.filterCollection
+                        if (col != null && !shows) {
+                            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Kolekce: ${col.second}", color = Accent, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { vm.filterCollection = null }) { Text("Zrušit") }
+                            }
+                        }
                         val g = vm.filterGenre
                         if (g != null) {
                             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -372,15 +387,11 @@ fun MainPane(
 @Composable
 fun HomeTab(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
     val v = vm.version
-    val home by produceState<HomeData?>(null, v) {
+    val lay = vm.homeLayout
+    val home by produceState<Pair<Boolean, List<HomeLayout.Row>>?>(null, v, lay) {
         value = withContext(Dispatchers.Default) {
-            HomeData(
-                cont = vm.lib.continueWatching(),
-                next = vm.lib.nextUp(),
-                movies = vm.lib.movies().sortedByDescending { it.added }.take(30),
-                shows = vm.lib.shows().sortedByDescending { it.added }.take(30),
-                unmatched = vm.lib.unmatched(),
-            )
+            val empty = vm.store.allMedia().none { it.kind == "movie" || it.kind == "episode" }
+            empty to HomeLayout.build(vm.lib, lay)
         }
     }
     val h = home
@@ -388,26 +399,101 @@ fun HomeTab(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    if (h.movies.isEmpty() && h.shows.isEmpty()) {
+    if (h.first) {
         Welcome(vm, onAddSource, onSettings)
         return
     }
+    var edit by remember { mutableStateOf(false) }
+    var sugg by remember { mutableStateOf(false) }
     PullToRefreshBox(isRefreshing = vm.scanning, onRefresh = { vm.scan() }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-            if (h.cont.isNotEmpty()) item(key = "cont") { Shelf(vm, "Pokračovat ve sledování", h.cont, play = true) }
-            if (h.next.isNotEmpty()) item(key = "next") { Shelf(vm, "Další díly", h.next, play = true) }
-            if (h.movies.isNotEmpty()) item(key = "movies") { Shelf(vm, "Nově přidané filmy", h.movies) }
-            if (h.shows.isNotEmpty()) item(key = "shows") { Shelf(vm, "Nově přidané seriály", h.shows) }
-            if (h.unmatched.isNotEmpty()) item(key = "unmatched") { Shelf(vm, "Nerozpoznané", h.unmatched) }
-            if (h.unmatched.isNotEmpty()) item(key = "sugg") {
-                var show by remember { mutableStateOf(false) }
-                Button(onClick = { show = true }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text("✨  Návrhy shod pro nerozpoznané")
+            for (row in h.second) {
+                item(key = "${row.id}|${row.title}") {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        Shelf(vm, row.title, row.items, play = row.play, onTitleLong = { menu = true })
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("Posunout nahoru") }, onClick = { vm.moveHomeSection(row.id, -1); menu = false })
+                            DropdownMenuItem(text = { Text("Posunout dolů") }, onClick = { vm.moveHomeSection(row.id, 1); menu = false })
+                            DropdownMenuItem(text = { Text("Skrýt řadu") }, onClick = { vm.hideHomeSection(row.id); menu = false })
+                            DropdownMenuItem(text = { Text("Upravit Domů…") }, onClick = { edit = true; menu = false })
+                        }
+                    }
+                    if (row.id == "unmatched") {
+                        TextButton(onClick = { sugg = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("✨  Návrhy shod pro nerozpoznané", color = Accent)
+                        }
+                    }
                 }
-                if (show) SuggestDialog(vm) { show = false }
+            }
+            item(key = "edit") {
+                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                    OutlinedButton(onClick = { edit = true }) { Text("✎  Upravit Domů") }
+                }
+                if (h.second.isEmpty()) Text("Všechny řady jsou skryté nebo prázdné – zapněte je v „Upravit Domů“.",
+                    color = Dim, modifier = Modifier.padding(horizontal = 16.dp))
             }
         }
     }
+    if (edit) HomeEditDialog(vm) { edit = false }
+    if (sugg) SuggestDialog(vm) { sugg = false }
+}
+
+/** Upravit Domů: zapnout/vypnout řady, pořadí šipkami, řady podle žánru, výchozí. */
+@Composable
+fun HomeEditDialog(vm: AppVM, onDismiss: () -> Unit) {
+    var lay by remember { mutableStateOf(vm.homeLayout) }
+    val genres by produceState(emptyList<String>()) {
+        value = withContext(Dispatchers.Default) {
+            (vm.lib.movies() + vm.lib.shows()).flatMap { it.genres }.groupingBy { it }.eachCount()
+                .entries.sortedByDescending { it.value }.map { it.key }
+        }
+    }
+    var genreMenu by remember { mutableStateOf(false) }
+    fun move(i: Int, d: Int) {
+        val j = i + d
+        if (j !in lay.indices) return
+        val l = lay.toMutableList(); val t = l[i]; l[i] = l[j]; l[j] = t; lay = l
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Upravit Domů") },
+        text = {
+            Column {
+                Text("Zaškrtnuté řady se zobrazí na Domů, pořadí změníte šipkami. Řadu jde skrýt i dlouhým stiskem jejího názvu.",
+                    fontSize = 12.sp, color = Dim)
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    itemsIndexed(lay, key = { _, s -> s.id }) { i, s ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(s.on, { c -> lay = lay.map { if (it.id == s.id) it.copy(on = c) else it } })
+                            Text(HomeLayout.name(s.id), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { move(i, -1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, "Nahoru") }
+                            IconButton(onClick = { move(i, 1) }, enabled = i < lay.size - 1) { Icon(Icons.Default.KeyboardArrowDown, "Dolů") }
+                            if (s.id.startsWith("genre:")) IconButton(onClick = { lay = lay.filter { it.id != s.id } }) {
+                                Icon(Icons.Default.Close, "Odebrat")
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        OutlinedButton(onClick = { genreMenu = true }, enabled = genres.isNotEmpty()) { Text("＋ Řada podle žánru") }
+                        DropdownMenu(genreMenu, { genreMenu = false }) {
+                            genres.filter { g -> lay.none { it.id == "genre:$g" } }.forEach { g ->
+                                DropdownMenuItem(text = { Text(g) }, onClick = {
+                                    lay = lay + HomeLayout.Sec("genre:$g", true)
+                                    genreMenu = false
+                                })
+                            }
+                        }
+                    }
+                    TextButton(onClick = { lay = HomeLayout.defaults() }) { Text("Výchozí") }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { vm.setHomeLayout(lay); onDismiss() }) { Text("Uložit") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
+    )
 }
 
 @Composable
@@ -444,11 +530,13 @@ private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) 
 }
 
 @Composable
-fun Shelf(vm: AppVM, title: String, items: List<PosterItem>, play: Boolean = false) {
+fun Shelf(vm: AppVM, title: String, items: List<PosterItem>, play: Boolean = false, onTitleLong: (() -> Unit)? = null) {
     val click: (PosterItem) -> Unit = { if (play) it.mediaId?.let { id -> vm.play(id, it.position) } else openItem(vm, it) }
     val mode = vm.viewMode
     Column(Modifier.padding(top = 12.dp)) {
-        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+            modifier = (if (onTitleLong != null) Modifier.combinedClickable(onClick = {}, onLongClick = onTitleLong) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 4.dp))
         when (mode) {
             "list", "compact" -> {
                 // seznam: prvních pár položek pod sebou, zbytek po rozbalení
@@ -486,16 +574,10 @@ fun openItem(vm: AppVM, it: PosterItem) {
         "movie" -> it.mediaId?.let { id -> vm.open(Screen.Movie(id)) }
         "show" -> it.showKey?.let { k -> vm.open(Screen.Series(k)) }
         "resume" -> it.mediaId?.let { id -> vm.play(id, it.position) }
+        "collection" -> vm.showCollection(it.collectionId, it.title)
     }
 }
 
-data class HomeData(
-    val cont: List<PosterItem>,
-    val next: List<PosterItem>,
-    val movies: List<PosterItem>,
-    val shows: List<PosterItem>,
-    val unmatched: List<PosterItem>,
-)
 
 // ======================================================================= mřížka plakátů
 @Composable

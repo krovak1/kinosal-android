@@ -272,6 +272,9 @@ class Tmdb(key: String, private val language: String = "cs-CZ", private val fall
             runtime = runtime, vote = if (vote.isNaN()) 0.0 else vote,
             posterPath = d.optStringOrNull("poster_path"), backdropPath = d.optStringOrNull("backdrop_path"),
             cast = cast, directors = people, certification = cert, networks = networks,
+            collectionId = d.optJSONObject("belongs_to_collection")?.optInt("id") ?: 0,
+            collectionName = d.optJSONObject("belongs_to_collection")?.optString("name") ?: "",
+            collectionPoster = d.optJSONObject("belongs_to_collection")?.optStringOrNull("poster_path"),
         )
     }
 

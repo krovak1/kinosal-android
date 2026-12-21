@@ -53,6 +53,32 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var sortShows by mutableIntStateOf(store.getInt("sort_shows", 0))
     var filterState by mutableIntStateOf(store.getInt("filter_state", 0))
     var filterGenre by mutableStateOf<String?>(null)
+    var filterCollection by mutableStateOf<Pair<Int, String>?>(null)
+
+    // ---------- nastavitelná karta Domů
+    var homeLayout by mutableStateOf(HomeLayout.load(store))
+        private set
+    fun setHomeLayout(lay: List<HomeLayout.Sec>?) {
+        HomeLayout.save(store, lay)
+        homeLayout = lay ?: HomeLayout.defaults()
+    }
+    fun hideHomeSection(id: String) = setHomeLayout(homeLayout.map { if (it.id == id) it.copy(on = false) else it })
+    fun moveHomeSection(id: String, dir: Int) {
+        val on = homeLayout.filter { it.on }
+        val i = on.indexOfFirst { it.id == id }
+        val j = i + dir
+        if (i < 0 || j !in on.indices) return
+        val a = homeLayout.indexOf(on[i]); val b = homeLayout.indexOf(on[j])
+        val l = homeLayout.toMutableList()
+        l[a] = on[j]; l[b] = on[i]
+        setHomeLayout(l)
+    }
+    fun showCollection(id: Int, name: String) {
+        stack.clear()
+        tab = 1
+        filterGenre = null
+        filterCollection = id to name
+    }
 
     // pád z minulého spuštění → nouzový režim (bez auto-hledání, skenu a přehrávání)
     var crashText by mutableStateOf(KinosalApp.readCrash(app))

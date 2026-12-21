@@ -104,6 +104,8 @@ class Store(context: Context) {
     }
 
     fun getInt(key: String, def: Int) = prefs.getInt(key, def)
+    fun getString(key: String): String? = prefs.getString(key, null)
+    fun putString(key: String, v: String?) = prefs.edit().putString(key, v).apply()
     fun putInt(key: String, v: Int) = prefs.edit().putInt(key, v).apply()
 
     // ============================================================ zdroje

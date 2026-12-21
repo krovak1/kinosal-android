@@ -1,5 +1,13 @@
 # Změny
 
+## 2.3.0
+- **Nastavitelná karta Domů** (jako v PC verzi): „✎ Upravit Domů“ – zapnout/vypnout řady, pořadí šipkami,
+  vlastní řady podle žánru, návrat na výchozí; dlouhý stisk názvu řady → posunout / skrýt
+- Nové řady: **Kolekce** (Matrix 1–3, Big Man…), Nejčastější žánry, Naposledy sledované, Nejlépe hodnocené filmy
+  a seriály, Nezhlédnuté filmy, Náhodný výběr, žánry dle výběru
+- Klepnutím na kolekci se ve Filmech ukážou její filmy podle roku
+- Údaj o kolekci se u starších filmů jednou doplní při příští aktualizaci knihovny
+
 ## 2.2.0
 - **Chytřejší rozpoznávání filmů** (stejně na PC i v Androidu):
   - ignoruje technické přípony v názvu (DVDRip, XviD, aXXo, _converted, CZ dabing, CD1…)
