@@ -491,7 +491,7 @@ fun HomeEditDialog(vm: AppVM, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { Button(onClick = { vm.setHomeLayout(lay); onDismiss() }) { Text("Uložit") } },
+        confirmButton = { Button(onClick = { vm.saveHomeLayout(lay); onDismiss() }) { Text("Uložit") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
     )
 }

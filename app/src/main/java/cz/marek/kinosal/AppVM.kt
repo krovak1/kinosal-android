@@ -58,11 +58,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     // ---------- nastavitelná karta Domů
     var homeLayout by mutableStateOf(HomeLayout.load(store))
         private set
-    fun setHomeLayout(lay: List<HomeLayout.Sec>?) {
+    fun saveHomeLayout(lay: List<HomeLayout.Sec>?) {
         HomeLayout.save(store, lay)
         homeLayout = lay ?: HomeLayout.defaults()
     }
-    fun hideHomeSection(id: String) = setHomeLayout(homeLayout.map { if (it.id == id) it.copy(on = false) else it })
+    fun hideHomeSection(id: String) = saveHomeLayout(homeLayout.map { if (it.id == id) it.copy(on = false) else it })
     fun moveHomeSection(id: String, dir: Int) {
         val on = homeLayout.filter { it.on }
         val i = on.indexOfFirst { it.id == id }
@@ -71,7 +71,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val a = homeLayout.indexOf(on[i]); val b = homeLayout.indexOf(on[j])
         val l = homeLayout.toMutableList()
         l[a] = on[j]; l[b] = on[i]
-        setHomeLayout(l)
+        saveHomeLayout(l)
     }
     fun showCollection(id: Int, name: String) {
         stack.clear()
