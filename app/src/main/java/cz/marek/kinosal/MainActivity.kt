@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updatePipParams()
+        vm.syncNow()             // po návratu do aplikace převzít, co se mezitím sledovalo na PC
     }
 
     // Android 8–11: vstup do PiP při odchodu z aplikace (12+ řeší setAutoEnterEnabled)

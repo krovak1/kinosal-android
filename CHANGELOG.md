@@ -1,5 +1,14 @@
 # Změny
 
+## 2.4.0
+- **Databáze sledování na NASu** společná pro PC i Android (a další počítače): složka `.kinosal/sync`
+  na sdílení NASu, každé zařízení má svůj soubor (žádné kolize při současném zápisu)
+- Sdílí se **pokračovat od** a **zhlédnuté / nezhlédnuté**; vyhrává novější změna
+- Párování podle TMDB (funguje i pro jinou verzi souboru nebo jinak nastavený zdroj) a podle cesty ve sdílení
+- Synchronizace při spuštění, po přehrávání, při návratu do aplikace (Android) a každé 3 minuty (PC)
+- Nastavení: výběr sdílení s databází, „Sladit teď“, přehled ostatních zařízení a času jejich poslední změny
+- Nahrazuje starý soubor `.kinosal-sync.json` v kořeni zdroje
+
 ## 2.3.0
 - **Nastavitelná karta Domů** (jako v PC verzi): „✎ Upravit Domů“ – zapnout/vypnout řady, pořadí šipkami,
   vlastní řady podle žánru, návrat na výchozí; dlouhý stisk názvu řady → posunout / skrýt

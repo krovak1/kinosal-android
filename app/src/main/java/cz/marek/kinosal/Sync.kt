@@ -3,6 +3,7 @@ package cz.marek.kinosal
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -10,77 +11,143 @@ import java.net.InetAddress
 import java.util.EnumSet
 
 /**
- * Společný průběh sledování s PC verzí Kinosálu.
- * V kořeni každého zdroje leží soubor `.kinosal-sync.json`:
- *   {"v":1,"items":{"Filmy/Matrix/The.Matrix.1999.mkv":{"p":125.0,"d":8160.0,"w":0,"t":1765000000.0}}}
- * p/d = pozice a délka v sekundách, w = zhlédnuto, t = čas změny (unix, sekundy).
- * Sloučení: u každé položky vyhrává novější změna. Bez práva zápisu se jen čte.
+ * Databáze sledování na NASu, společná s PC verzí (kinosal/sync.py).
+ * Na sdílené složce je `.kinosal/sync/`, každé zařízení zapisuje jen do svého `<id>.json`, ostatní jen čte →
+ * žádné kolize. Položka: {"k":"movie:603"|"tv:1399:1:3"|null, "f":"video/filmy/x.mkv", "p","d" (s), "w", "t" (unix s)}.
+ * k = shoda podle TMDB (i jiná verze souboru / jiná cesta), f = cesta ve sdílení malými písmeny. Vyhrává novější změna.
  */
-object SyncFile {
-    const val NAME = ".kinosal-sync.json"
+object NasSync {
+    private const val DIR = ".kinosal/sync"
 
-    private fun read(s: SmbSource): JSONObject? = try {
-        SmbPool.openRead(s, NAME).use { f -> JSONObject(f.inputStream.readBytes().toString(Charsets.UTF_8)) }
-    } catch (e: Exception) {
-        if (SmbPool.isConnectionError(e)) SmbPool.reset()      // mrtvé spojení nenechat v zásobě pro Složky
-        android.util.Log.i("Kinosal", "sync čtení ${s.name}: ${e.javaClass.simpleName} ${e.message}")
-        null
+    class Result(val taken: Int, val devices: List<Pair<String, Double>>, val error: String?)
+
+    fun deviceId(store: Store): String {
+        store.getString("device_id")?.let { return it }
+        val id = "android-" + java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        store.putString("device_id", id)
+        return id
     }
 
-    private fun write(s: SmbSource, o: JSONObject): Boolean = try {
-        SmbPool.share(s).openFile(SmbPool.fullPath(s, NAME),
+    fun deviceName() = "Android – ${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}"
+
+    /** Zdroj, na jehož sdílení je databáze (nastavení, jinak první zdroj) – kořen sdílení. */
+    fun target(store: Store): SmbSource? {
+        val srcs = store.sources()
+        if (srcs.isEmpty()) return null
+        val want = store.getString("sync_target")
+        val s = srcs.firstOrNull { it.id == want } ?: srcs.first()
+        return s.copy(path = "")
+    }
+
+    fun label(s: SmbSource?) = if (s == null) "—" else "\\\\${s.host}\\${s.share}\\.kinosal"
+
+    private fun sharePath(s: SmbSource, rel: String): String =
+        listOf(s.share, s.path.replace('\\', '/').trim('/'), rel.replace('\\', '/').trim('/'))
+            .filter { it.isNotEmpty() }.joinToString("/").lowercase()
+
+    private fun mkdirs(root: SmbSource) {
+        val sh = SmbPool.share(root)
+        var cur = ""
+        for (part in DIR.split('/')) {
+            cur = if (cur.isEmpty()) part else "$cur\\$part"
+            try { if (!sh.folderExists(cur)) sh.mkdir(cur) } catch (_: Exception) {}
+        }
+    }
+
+    private fun readText(root: SmbSource, rel: String): String =
+        SmbPool.openRead(root, rel).use { f -> f.inputStream.readBytes().toString(Charsets.UTF_8) }
+
+    private fun writeText(root: SmbSource, rel: String, text: String) {
+        SmbPool.share(root).openFile(SmbPool.fullPath(root, rel),
             EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
             SMB2CreateDisposition.FILE_OVERWRITE_IF, null).use { f ->
-            f.outputStream.use { it.write(o.toString().toByteArray(Charsets.UTF_8)) }
+            f.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
         }
-        true
-    } catch (e: Exception) {
-        if (SmbPool.isConnectionError(e)) SmbPool.reset()
-        android.util.Log.i("Kinosal", "sync zápis ${s.name}: ${e.javaClass.simpleName} ${e.message}")
-        false
     }
 
-    /** Vrátí počet položek převzatých z ostatních zařízení, nebo null když soubor nejde ani číst ani zapsat. */
-    fun syncSource(store: Store, s: SmbSource): Int? {
-        val remote = read(s)
-        val items = remote?.optJSONObject("items") ?: JSONObject()
-        val local = store.allProgress()
-        var taken = 0
-        var changed = false
-        val seen = HashSet<String>()
-        // vzdálené → místní
-        val keys = items.keys().asSequence().toList()
-        for (rel in keys) {
-            val e = items.optJSONObject(rel) ?: continue
-            val m = store.mediaByPath(s.id, rel) ?: continue
-            seen += rel
-            val t = (e.optDouble("t", 0.0) * 1000).toLong()
-            val lp = local[m.id]
-            if (lp == null || t > lp.updated + 1000) {
-                store.putProgress(m.id, Progress((e.optDouble("p", 0.0) * 1000).toLong(),
-                    (e.optDouble("d", 0.0) * 1000).toLong(), e.optInt("w", 0) == 1, t))
-                taken++
-            } else if (lp.updated > t + 1000) {
-                items.put(rel, entry(lp)); changed = true
+    private data class Loc(val m: MediaFile, val k: String?, val f: String?)
+
+    private fun locals(store: Store): List<Loc> {
+        val srcs = store.sources().associateBy { it.id }
+        return store.allMedia().mapNotNull { m ->
+            val s = srcs[m.sourceId] ?: return@mapNotNull null
+            val k = when {
+                m.kind == "movie" && m.tmdbId != null -> "movie:${m.tmdbId}"
+                m.kind == "episode" && m.season != null && m.episode != null ->
+                    store.show(m.showKey)?.tmdbId?.let { "tv:$it:${m.season}:${m.episode}" }
+                else -> null
+            }
+            Loc(m, k, sharePath(s, m.relPath))
+        }
+    }
+
+    fun sync(store: Store): Result {
+        val root = target(store) ?: return Result(0, emptyList(), "Není přidaný žádný Samba zdroj.")
+        val me = deviceId(store)
+        val entries = try {
+            SmbPool.list(root, DIR)
+        } catch (e: Exception) {
+            try { mkdirs(root); SmbPool.list(root, DIR) } catch (e2: Exception) {
+                if (SmbPool.isConnectionError(e2)) SmbPool.reset()
+                return Result(0, emptyList(), "Na ${label(root)} nejde číst ani vytvořit složku (${e2.message})")
             }
         }
-        // místní, které vzdáleně chybí
-        for ((id, p) in local) {
-            val m = store.media(id) ?: continue
-            if (m.sourceId != s.id || m.relPath in seen) continue
-            if (p.position <= 0 && !p.watched) continue
-            items.put(m.relPath, entry(p)); changed = true
+        var loc = locals(store)
+        val byK = HashMap<String, MutableList<MediaFile>>()
+        val byF = HashMap<String, MutableList<MediaFile>>()
+        loc.forEach { l -> l.k?.let { byK.getOrPut(it) { ArrayList() } += l.m }; l.f?.let { byF.getOrPut(it) { ArrayList() } += l.m } }
+        val newest = HashMap<Long, Progress>()
+        val devices = ArrayList<Pair<String, Double>>()
+        for (e in entries) {
+            if (e.isDir || !e.name.endsWith(".json") || e.name.removeSuffix(".json") == me) continue
+            val o = try { JSONObject(readText(root, "$DIR/${e.name}")) } catch (ex: Exception) { continue }
+            devices += o.optString("device", e.name) to o.optDouble("updated", 0.0)
+            val items = o.optJSONArray("items") ?: continue
+            for (i in 0 until items.length()) {
+                val it = items.optJSONObject(i) ?: continue
+                val t = (it.optDouble("t", 0.0) * 1000).toLong()
+                val targets = ((if (it.isNull("k")) null else byK[it.optString("k")]).orEmpty() +
+                    (if (it.isNull("f")) null else byF[it.optString("f")]).orEmpty()).distinctBy { m -> m.id }
+                for (m in targets) {
+                    val cur = newest[m.id]
+                    if (cur == null || t > cur.updated) newest[m.id] = Progress(
+                        (it.optDouble("p", 0.0) * 1000).toLong(), (it.optDouble("d", 0.0) * 1000).toLong(), it.optInt("w", 0) == 1, t)
+                }
+            }
         }
-        if (changed || remote == null) {
-            val ok = write(s, JSONObject().put("v", 1).put("items", items))
-            if (!ok && remote == null) return null
+        val local = store.allProgress()
+        var taken = 0
+        for ((id, p) in newest) {
+            val lp = local[id]
+            if (lp == null || p.updated > lp.updated + 1000) { store.putProgress(id, p); taken++ }
         }
-        return taken
+        if (taken > 0) store.save()
+        // vlastní soubor – celý místní stav, jen když se změnil
+        val prog = store.allProgress()
+        val seen = HashSet<String>()
+        val arr = JSONArray()
+        loc.sortedWith(compareBy({ it.k ?: "" }, { it.f ?: "" })).forEach { l ->
+            val p = prog[l.m.id] ?: return@forEach
+            val key = l.k ?: l.f ?: return@forEach
+            if (!seen.add(key)) return@forEach
+            arr.put(JSONObject().put("k", l.k ?: JSONObject.NULL).put("f", l.f ?: JSONObject.NULL)
+                .put("p", Math.round(p.position / 100.0) / 10.0).put("d", Math.round(p.duration / 100.0) / 10.0)
+                .put("w", if (p.watched) 1 else 0).put("t", p.updated / 1000.0))
+        }
+        val digest = arr.toString().hashCode().toString()
+        val mine = entries.any { it.name == "$me.json" }
+        if (digest != store.getString("sync_hash") || !mine) {
+            try {
+                writeText(root, "$DIR/$me.json", JSONObject().put("v", 2).put("device", deviceName())
+                    .put("updated", System.currentTimeMillis() / 1000.0).put("items", arr).toString())
+                store.putString("sync_hash", digest)
+            } catch (e: Exception) {
+                if (SmbPool.isConnectionError(e)) SmbPool.reset()
+                return Result(taken, devices, "Nejde zapsat na ${label(root)} – zkontrolujte právo zápisu (${e.message})")
+            }
+        }
+        return Result(taken, devices, null)
     }
-
-    private fun entry(p: Progress) = JSONObject()
-        .put("p", p.position / 1000.0).put("d", p.duration / 1000.0)
-        .put("w", if (p.watched) 1 else 0).put("t", p.updated / 1000.0)
 }
 
 /** Probuzení NAS po síti (Wake-on-LAN): magický paket na všesměrovou adresu, port 9 a 7. */

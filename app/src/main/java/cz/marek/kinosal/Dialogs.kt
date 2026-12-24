@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -170,12 +171,25 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 }
             }
 
-            Sect("Společný průběh s PC verzí")
+            Sect("Databáze sledování na NASu (společná s PC)")
             var sync by remember { mutableStateOf(vm.store.syncProgress) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sdílet rozkoukané a zhlédnuté (soubor .kinosal-sync.json na serveru)", modifier = Modifier.weight(1f))
+                Text("Sdílet pokračování a zhlédnuté s PC verzí a dalšími zařízeními", modifier = Modifier.weight(1f))
                 Switch(checked = sync, onCheckedChange = { sync = it; vm.store.syncProgress = it })
             }
+            val shares = vm.store.sources().distinctBy { it.host.lowercase() to it.share.lowercase() }
+            var tgt by remember { mutableStateOf(NasSync.target(vm.store)) }
+            if (shares.size > 1) {
+                Text("Kde je databáze (na PC musí být stejné sdílení):", fontSize = 13.sp, color = Dim)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shares.forEach { s ->
+                        FilterChip(selected = tgt?.host == s.host && tgt?.share == s.share,
+                            onClick = { vm.store.putString("sync_target", s.id); tgt = NasSync.target(vm.store) },
+                            label = { Text("${s.host}/${s.share}") })
+                    }
+                }
+            }
+            Text("Databáze: ${NasSync.label(tgt)}", fontSize = 12.sp, color = Dim)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }
                 vm.syncStatus?.let { Text(it, fontSize = 12.sp, color = Dim) }

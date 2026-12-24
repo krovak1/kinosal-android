@@ -250,28 +250,25 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         bg.launch(Dispatchers.IO) { srcs.forEach { WakeOnLan.send(it.mac, it.host) } }
     }
 
-    /** Sloučí průběh sledování se souborem na serveru (sdíleno s PC verzí i dalšími zařízeními). */
+    /** Databáze sledování na NASu (.kinosal/sync) – sladí pokračování a zhlédnuté s PC a dalšími zařízeními. */
     fun syncNow(manual: Boolean = false) {
         if ((!store.syncProgress && !manual) || syncing) return
         syncing = true
         bg.launch(Dispatchers.IO) {
-            var taken = 0
-            val failed = mutableListOf<String>()
-            try {
-                store.sources().forEach { s ->
-                    val r = try { SyncFile.syncSource(store, s) } catch (_: Exception) { null }
-                    if (r == null) failed += s.name else taken += r
-                }
-            } finally { syncing = false }
+            val r = try { NasSync.sync(store) } catch (e: Exception) { NasSync.Result(0, emptyList(), e.message ?: "chyba") }
+            syncing = false
             ui {
-                val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale("cs", "CZ")).format(java.util.Date())
+                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale("cs", "CZ"))
+                val day = java.text.SimpleDateFormat("d.M. HH:mm", java.util.Locale("cs", "CZ"))
+                val t = fmt.format(java.util.Date())
+                val devs = r.devices.joinToString { "${it.first} (${day.format(java.util.Date((it.second * 1000).toLong()))})" }
+                    .ifEmpty { "zatím žádná další zařízení" }
                 syncStatus = when {
-                    failed.isNotEmpty() -> "Nelze číst ani zapsat na: ${failed.joinToString()} (zkontrolujte právo zápisu)"
-                    taken > 0 -> "$t – převzato z jiných zařízení: $taken"
-                    else -> "$t – vše sladěno"
+                    r.error != null -> "$t – ⚠ ${r.error}"
+                    else -> "$t – sladěno (převzato ${r.taken}). Další zařízení: $devs"
                 }
-                if (taken > 0) bump()
-                if (manual) message = syncStatus
+                if (r.taken > 0) bump()
+                if (manual) message = if (r.error != null) syncStatus else "Sladěno, převzato z jiných zařízení: ${r.taken}"
             }
         }
     }
