@@ -104,8 +104,14 @@ playcheck "05-prehravani"
 
 # obraz není černý? (testovací video je barevné) – $1 krok, $2 top|full, $3 min. %
 imgcheck() {
-    ui "$1"
-    local P; P=$(python3 scripts/ci_img.py "shots/$1.png" "$2" 2>/dev/null || echo "?")
+    # po přepnutí na celou obrazovku může obraz chvíli naskakovat (pomalejší runner) → až 3 pokusy
+    local P i
+    for i in 1 2 3; do
+        ui "$1"
+        P=$(python3 scripts/ci_img.py "shots/$1.png" "$2" 2>/dev/null || echo "?")
+        [ "$P" != "?" ] && [ "$P" -ge "$3" ] && break
+        sleep 3
+    done
     if [ "$P" != "?" ] && [ "$P" -ge "$3" ]; then note "Obraz $1" "barevná plocha $P %"; else fail "Černý obraz: $1" "barevná plocha jen $P % (čekáno ≥ $3 %)"; fi
 }
 sleep 2; imgcheck "05v-obraz-okno" top 15
