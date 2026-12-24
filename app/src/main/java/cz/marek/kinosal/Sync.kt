@@ -17,7 +17,7 @@ import java.util.EnumSet
  * k = shoda podle TMDB (i jiná verze souboru / jiná cesta), f = cesta ve sdílení malými písmeny. Vyhrává novější změna.
  */
 object NasSync {
-    private const val DIR = ".kinosal/sync"
+    private const val DIR = "kinosal-sync"     // podsložka ve zvolené složce (na všech zařízeních stejné)
 
     class Result(val taken: Int, val devices: List<Pair<String, Double>>, val error: String?)
 
@@ -30,16 +30,21 @@ object NasSync {
 
     fun deviceName() = "Android – ${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}"
 
-    /** Zdroj, na jehož sdílení je databáze (nastavení, jinak první zdroj) – kořen sdílení. */
-    fun target(store: Store): SmbSource? {
-        val srcs = store.sources()
-        if (srcs.isEmpty()) return null
-        val want = store.getString("sync_target")
-        val s = srcs.firstOrNull { it.id == want } ?: srcs.first()
-        return s.copy(path = "")
+    /** Složka na NASu zvolená pro databázi (při prvním spuštění / v Nastavení), jinak null. */
+    fun target(store: Store): SmbSource? = store.getString("sync_loc")?.let {
+        try { SmbSource.fromJson(JSONObject(it)).takeIf { s -> s.host.isNotBlank() && s.share.isNotBlank() } } catch (e: Exception) { null }
     }
 
-    fun label(s: SmbSource?) = if (s == null) "—" else "\\\\${s.host}\\${s.share}\\.kinosal"
+    fun setTarget(store: Store, s: SmbSource) {
+        store.putString("sync_loc", s.copy(id = "sync").toJson().toString())
+        store.putString("sync_hash", null)
+    }
+
+    fun label(s: SmbSource?): String {
+        if (s == null) return "není vybraná"
+        val p = s.path.replace('/', '\\').trim('\\')
+        return "\\\\${s.serverName.ifBlank { s.host }}\\${s.share}" + if (p.isNotEmpty()) "\\$p" else ""
+    }
 
     private fun sharePath(s: SmbSource, rel: String): String =
         listOf(s.share, s.path.replace('\\', '/').trim('/'), rel.replace('\\', '/').trim('/'))
@@ -47,8 +52,9 @@ object NasSync {
 
     private fun mkdirs(root: SmbSource) {
         val sh = SmbPool.share(root)
+        val full = SmbPool.fullPath(root, DIR)
         var cur = ""
-        for (part in DIR.split('/')) {
+        for (part in full.split('\\').filter { it.isNotEmpty() }) {
             cur = if (cur.isEmpty()) part else "$cur\\$part"
             try { if (!sh.folderExists(cur)) sh.mkdir(cur) } catch (_: Exception) {}
         }
@@ -82,7 +88,7 @@ object NasSync {
     }
 
     fun sync(store: Store): Result {
-        val root = target(store) ?: return Result(0, emptyList(), "Není přidaný žádný Samba zdroj.")
+        val root = target(store) ?: return Result(0, emptyList(), "Není vybraná složka pro databázi (Nastavení).")
         val me = deviceId(store)
         val entries = try {
             SmbPool.list(root, DIR)

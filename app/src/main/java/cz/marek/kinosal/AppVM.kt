@@ -251,8 +251,22 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     /** Databáze sledování na NASu (.kinosal/sync) – sladí pokračování a zhlédnuté s PC a dalšími zařízeními. */
+    /** První spuštění / první zdroj: zeptat se na složku pro databázi sledování. */
+    val askSyncLocation: Boolean
+        get() = NasSync.target(store) == null && store.getString("sync_asked") == null && store.sources().isNotEmpty()
+    fun syncAsked() = store.putString("sync_asked", "1")
+    fun chooseSyncLocation(s: SmbSource) {
+        NasSync.setTarget(store, s)
+        store.syncProgress = true
+        syncAsked()
+        message = "Databáze sledování: ${NasSync.label(s)}"
+        bump()
+        syncNow(manual = true)
+    }
+
     fun syncNow(manual: Boolean = false) {
         if ((!store.syncProgress && !manual) || syncing) return
+        if (NasSync.target(store) == null) { syncStatus = "Není vybraná složka pro databázi."; return }
         syncing = true
         bg.launch(Dispatchers.IO) {
             val r = try { NasSync.sync(store) } catch (e: Exception) { NasSync.Result(0, emptyList(), e.message ?: "chyba") }

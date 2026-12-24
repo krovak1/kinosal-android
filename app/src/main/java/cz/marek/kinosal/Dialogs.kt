@@ -177,19 +177,17 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 Text("Sdílet pokračování a zhlédnuté s PC verzí a dalšími zařízeními", modifier = Modifier.weight(1f))
                 Switch(checked = sync, onCheckedChange = { sync = it; vm.store.syncProgress = it })
             }
-            val shares = vm.store.sources().distinctBy { it.host.lowercase() to it.share.lowercase() }
-            var tgt by remember { mutableStateOf(NasSync.target(vm.store)) }
-            if (shares.size > 1) {
-                Text("Kde je databáze (na PC musí být stejné sdílení):", fontSize = 13.sp, color = Dim)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    shares.forEach { s ->
-                        FilterChip(selected = tgt?.host == s.host && tgt?.share == s.share,
-                            onClick = { vm.store.putString("sync_target", s.id); tgt = NasSync.target(vm.store) },
-                            label = { Text("${s.host}/${s.share}") })
-                    }
-                }
+            var pickDb by remember { mutableStateOf(false) }
+            val tgt = remember(vm.version, pickDb) { NasSync.target(vm.store) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Složka: ${NasSync.label(tgt)}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { pickDb = true }) { Text(if (tgt == null) "Vybrat složku" else "Změnit") }
             }
-            Text("Databáze: ${NasSync.label(tgt)}", fontSize = 12.sp, color = Dim)
+            Text("Na všech zařízeních (PC, Android) vyberte stejnou složku.", fontSize = 12.sp, color = Dim)
+            if (pickDb) NetworkSheet(vm, onDismiss = { pickDb = false }, pickFolder = true) { s ->
+                vm.chooseSyncLocation(s); sync = true; pickDb = false
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }
                 vm.syncStatus?.let { Text(it, fontSize = 12.sp, color = Dim) }

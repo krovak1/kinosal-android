@@ -84,6 +84,7 @@ cat > /tmp/kinosal.xml <<XML
 <map>
     <string name="sources">[{"id":"src1","name":"Test NAS","host":"10.0.2.2","share":"video","path":"","user":"marek","password":"heslo","domain":"","sname":""}]</string>
     <boolean name="auto_discover" value="false" />
+    <string name="sync_asked">1</string>
     <int name="min_size_mb" value="0" />
 </map>
 XML

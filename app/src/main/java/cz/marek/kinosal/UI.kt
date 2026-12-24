@@ -171,6 +171,24 @@ fun App(vm: AppVM) {
         return
     }
 
+    // první spuštění: kde na NASu má být databáze sledování (stejná složka na všech zařízeních)
+    var askDb by remember(vm.version) { mutableStateOf(vm.askSyncLocation) }
+    var pickDb by remember { mutableStateOf(false) }
+    if (askDb) AlertDialog(
+        onDismissRequest = { vm.syncAsked(); askDb = false },
+        title = { Text("Databáze sledování") },
+        text = {
+            Text("Kam na NASu ukládat, kde jste skončili a co máte zhlédnuté? Na všech zařízeních (PC, telefon, " +
+                "tablet) pak vyberte stejnou složku a můžete pokračovat tam, kde jste přestali jinde.\n\n" +
+                "Lze změnit kdykoli v Nastavení.")
+        },
+        confirmButton = { Button(onClick = { askDb = false; pickDb = true }) { Text("Vybrat složku") } },
+        dismissButton = { TextButton(onClick = { vm.syncAsked(); askDb = false }) { Text("Teď ne") } },
+    )
+    if (pickDb) NetworkSheet(vm, onDismiss = { vm.syncAsked(); pickDb = false }, pickFolder = true) { s ->
+        vm.chooseSyncLocation(s); pickDb = false
+    }
+
     Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground) {
         Box(Modifier.fillMaxSize()) {

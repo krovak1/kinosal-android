@@ -79,7 +79,7 @@ fun ServerRow(s: FoundServer, onClick: () -> Unit) {
  */
 @Composable
 fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Unit, onPickedMany: ((List<SmbSource>) -> Unit)? = null,
-                 onPicked: (SmbSource) -> Unit) {
+                 pickFolder: Boolean = false, onPicked: (SmbSource) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val servers by vm.discovery.servers.collectAsState()
@@ -229,7 +229,7 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                             val key = sh to ""
                             Row(Modifier.fillMaxWidth().clickable { openShare(sh) }.padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
+                                if (!pickFolder) androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
                                     if (on) { if (key !in checked) checked.add(key) } else checked.remove(key)
                                 })
                                 Icon(Icons.Default.FolderShared, null, tint = Accent)
@@ -255,8 +255,9 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                 // ---------------------------------------------------- výběr složky
                 else -> {
                     TextButton(onClick = { step = "shares" }) { Text("‹ Sdílení") }
-                    Text("Vyberte složky s videi", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Zaškrtnutím označíte víc složek najednou, klepnutím na název složku otevřete.",
+                    Text(if (pickFolder) "Složka pro databázi sledování" else "Vyberte složky s videi", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(if (pickFolder) "Otevřete složku, kde bude databáze (na PC a dalších zařízeních vyberte stejnou), a potvrďte."
+                        else "Zaškrtnutím označíte víc složek najednou, klepnutím na název složku otevřete.",
                         fontSize = 12.sp, color = Dim)
                     Text("smb://${server?.title}/$share" + if (path.isNotEmpty()) "/$path" else "", fontSize = 12.sp, color = Dim)
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
@@ -276,7 +277,7 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                             val key = share to full
                             Row(Modifier.fillMaxWidth().clickable { path = full; loadFolders() }
                                 .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
+                                if (!pickFolder) androidx.compose.material3.Checkbox(checked = key in checked, onCheckedChange = { on ->
                                     if (on) { if (key !in checked) checked.add(key) } else checked.remove(key)
                                 })
                                 Icon(Icons.Default.Folder, null, tint = Accent)
@@ -299,7 +300,8 @@ fun NetworkSheet(vm: AppVM, startWith: FoundServer? = null, onDismiss: () -> Uni
                                 if (server == null) return@Button
                                 onPicked(mk(share, path))
                             }, enabled = !busy && error.isBlank()) {
-                                Text(if (path.isEmpty()) "Vybrat celé sdílení" else "Vybrat tuto složku")
+                                Text(if (pickFolder) (if (path.isEmpty()) "Použít celé sdílení" else "Použít tuto složku")
+                                    else if (path.isEmpty()) "Vybrat celé sdílení" else "Vybrat tuto složku")
                             }
                         }
                     }
