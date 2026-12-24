@@ -33,6 +33,19 @@ jobs:
           echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms" || true
+      - name: Podpisový klíč
+        env:
+          KS_B64: ${{ secrets.KINOSAL_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KINOSAL_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kinosal-release.jks"
+            echo "KINOSAL_KEYSTORE=$RUNNER_TEMP/kinosal-release.jks" >> "$GITHUB_ENV"
+            echo "KINOSAL_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "::notice title=Podpis::APK podepsané pevným klíčem (aktualizace bez odinstalace)"
+          else
+            echo "::warning title=Podpis::Chybí tajemství KINOSAL_KEYSTORE_B64 / KINOSAL_KEYSTORE_PASS – APK jen s ladicím klíčem, aktualizace bude vyžadovat odinstalaci"
+          fi
       - name: Sestavení
         run: |
           chmod +x gradlew

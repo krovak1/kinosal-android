@@ -26,11 +26,30 @@ android {
         }
     }
 
+    // Pevný podpisový klíč → nové verze se nainstalují přes starou (bez odinstalace a ztráty nastavení).
+    // Klíč: tajemství KINOSAL_KEYSTORE_B64 + KINOSAL_KEYSTORE_PASS na GitHubu, nebo místně soubor keystore.properties
+    // (storeFile=…, storePassword=…) – obojí mimo git. Bez klíče se podepíše ladicím (jen pro testy).
+    val ksProps = java.util.Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    val ksFile = System.getenv("KINOSAL_KEYSTORE") ?: ksProps.getProperty("storeFile")
+    val ksPass = System.getenv("KINOSAL_KEYSTORE_PASS") ?: ksProps.getProperty("storePassword")
+    signingConfigs {
+        if (ksFile != null && ksPass != null && file(ksFile).exists()) {
+            create("release") {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = "kinosal"
+                keyPassword = ksPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Pro distribuci (obchod) nahraďte vlastním podpisovým klíčem.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

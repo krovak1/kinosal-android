@@ -8,3 +8,8 @@ local.properties
 .DS_Store
 captures/
 *.keystore
+
+# podpisový klíč – nikdy do gitu
+keystore.properties
+*.jks
+*.keystore
