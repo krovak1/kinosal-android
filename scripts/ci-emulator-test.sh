@@ -140,6 +140,9 @@ closeplayer() {
         ui "$1-p$i"
         # žádné video na obrazovce → není co zavírat (klepání naslepo by měnilo filtry a nastavení)
         [ -z "$(python3 scripts/ci_ui.py vbounds "shots/$1-p$i.xml")" ] && return 0
+        # odpočet „Další díl za …“ by po zavření spustil další díl → nejdřív Zrušit
+        local cx; cx=$(python3 scripts/ci_ui.py find "shots/$1-p$i.xml" "Zrušit")
+        [ -n "$cx" ] && { adb shell input tap $cx; sleep 1; }
         showctl "$1-$i" >/dev/null 2>&1; ui "$1-$i"
         local xy; xy=$(python3 scripts/ci_ui.py find "shots/$1-$i.xml" "Zavřít přehrávání")
         if [ -n "$xy" ]; then adb shell input tap $xy; sleep 2; return 0; fi
