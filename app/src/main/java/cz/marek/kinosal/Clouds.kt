@@ -233,12 +233,11 @@ object Clouds {
     private fun put(a: CloudAcc, rel: String, data: ByteArray) {
         if (a.type == "pcloud") {
             val name = rel.substringAfterLast('/')
-            val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("access_token", secret(a))
-                .addFormDataPart("path", "/" + full(rel.substringBeforeLast('/', ""))).addFormDataPart("filename", name)
-                .addFormDataPart("nopartial", "1").addFormDataPart("file", name, data.toRequestBody(BIN)).build()
-            // cesta a název i v adrese: pCloud je potřebuje znát dřív, než začne číst obsah
+            val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, data.toRequestBody(BIN)).build()
+            // parametry v adrese (stejně jako PC verze): pCloud je potřebuje znát dřív, než začne číst obsah
             val u = Uri.parse("${a.base}/uploadfile").buildUpon().appendQueryParameter("path", "/" + full(rel.substringBeforeLast('/', "")))
-                .appendQueryParameter("filename", name).appendQueryParameter("nopartial", "1").build().toString()
+                .appendQueryParameter("filename", name).appendQueryParameter("nopartial", "1")
+                .appendQueryParameter("access_token", secret(a)).build().toString()
             http.newCall(Request.Builder().url(u).post(form).build()).execute().use { result(a, JSONObject(it.body!!.string())) }
         } else {
             graphCall(a) { it.url(item(rel) + "/content").put(data.toRequestBody(BIN)) }.close()
