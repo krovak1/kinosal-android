@@ -328,9 +328,10 @@ adb shell "run-as $PKG cat shared_prefs/kinosal_cloud.xml" | tr -d '\r' | sed "s
 adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal_cloud.xml'" < /tmp/kc.xml
 adb logcat -c; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "17"
 tap "Nastavení" "17" && sleep 2; ui "17a"
-for i in 1 2 3 4 5 6 7 8; do
-    python3 scripts/ci_ui.py texts "shots/17a.xml" | grep -q "Přihlásit" && break
-    adb shell input swipe 500 1500 500 700 400; sleep 1; ui "17a"
+SZ=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SZ%x*}; H=${SZ#*x}
+for i in $(seq 1 14); do
+    [ -n "$(python3 scripts/ci_ui.py find shots/17a.xml "Přihlásit" last)" ] && break
+    adb shell input swipe $((W/2)) $((H*7/10)) $((W/2)) $((H*4/10)) 500; sleep 1; ui "17a"
 done
 tap "Přihlásit" "17a" last; sleep 3
 URL=$(adb logcat -d -s KinosalLogin:I | grep -o 'http://10.0.2.2[^ ]*' | tail -1 | tr -d '\r')
