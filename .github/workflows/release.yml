@@ -90,6 +90,7 @@ jobs:
           FP=$("$S" verify --print-certs "$A" 2>/dev/null | grep -m1 'SHA-256' | sed 's/.*: //')
           DN=$("$S" verify --print-certs "$A" 2>/dev/null | grep -m1 'certificate DN' | sed 's/.*DN: //')
           echo "::notice title=Certifikát APK::$DN | SHA-256 $FP"
+      - name: Vydání
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
