@@ -1,5 +1,9 @@
 # Změny
 
+## 2.4.2
+- APK podepsané **pevným klíčem** – další verze se nainstalují přes starou bez odinstalace a ztráty nastavení
+  (na 2.4.2 je potřeba přejít ještě naposledy s odinstalací)
+
 ## 2.4.1
 - Databáze sledování: **při prvním spuštění se zeptá, do které složky na NASu ji ukládat** – na všech zařízeních
   vyberte stejnou (soubory jsou v její podsložce `kinosal-sync`); změna kdykoli v Nastavení → „Změnit“
