@@ -40,9 +40,11 @@ object Clouds {
     private const val PCLOUD_ID = "FP1Y84oXQ18"
     private const val PCLOUD_PORT = 53682          // návratová adresa je u registrace napevno
     private const val ONE_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
-    private const val AUTHORITY = "https://login.microsoftonline.com/common/oauth2/v2.0"
-    private const val GRAPH = "https://graph.microsoft.com/v1.0"
-    private const val APPROOT = "$GRAPH/me/drive/special/approot"
+    // ladicí sestavení: test v emulátoru místo Microsoftu použije simulaci (adresa v nastavení „od_test“)
+    private val test: String? get() = if (BuildConfig.DEBUG) prefs.getString("od_test", null) else null
+    private val AUTHORITY get() = test ?: "https://login.microsoftonline.com/common/oauth2/v2.0"
+    private val GRAPH get() = test ?: "https://graph.microsoft.com/v1.0"
+    private val APPROOT get() = "$GRAPH/me/drive/special/approot"
     private const val SCOPES = "Files.Read Files.ReadWrite.AppFolder offline_access"
     private const val ROOT = "Kinosal"
     private val JSON = "application/json".toMediaType()
@@ -107,8 +109,10 @@ object Clouds {
             srv.soTimeout = 500
             val back = "http://localhost:${srv.localPort}"
             start(back)
-            val end = System.currentTimeMillis() + 300_000
-            while (System.currentTimeMillis() < end && !cancelled()) {
+            val end = System.currentTimeMillis() + 900_000
+            var late = false                       // po probuzení uspané aplikace ještě vyřídit čekající spojení
+            while (!cancelled()) {
+                if (System.currentTimeMillis() > end) { if (late) break else late = true }
                 val s = try { srv.accept() } catch (_: SocketTimeoutException) { continue }
                 s.use {
                     it.soTimeout = 5000
@@ -139,6 +143,18 @@ object Clouds {
         throw CloudError(if (cancelled()) "" else "Přihlášení vypršelo, zkuste to znovu.")
     }
 
+    /** Po návratu z prohlížeče může být aplikace ještě bez sítě (na pozadí) → zkoušet, dokud se nepřipojí. */
+    private fun <T> online(cancelled: () -> Boolean, fn: () -> T): T {
+        val end = System.currentTimeMillis() + 180_000
+        while (true) {
+            try { return fn() } catch (e: CloudError) { throw e } catch (e: IOException) {
+                android.util.Log.i("Kinosal", "přihlášení čeká na síť: ${e.message}")
+                if (cancelled() || System.currentTimeMillis() > end) throw e
+                Thread.sleep(1500)
+            }
+        }
+    }
+
     private fun check(q: Uri, state: String) {
         if (q.getQueryParameter("state") != state) throw CloudError("Neplatná odpověď přihlášení")
         if (q.getQueryParameter("error") != null) throw CloudError(q.getQueryParameter("error_description") ?: "Přihlášení se nepovedlo")
@@ -160,7 +176,7 @@ object Clouds {
         val host = q.getQueryParameter("hostname")?.takeIf { it == "api.pcloud.com" || it == "eapi.pcloud.com" }
             ?: if (q.getQueryParameter("locationid") == "2") "eapi.pcloud.com" else "api.pcloud.com"
         val a = CloudAcc(newId("pcloud"), "pcloud", "", "https://$host")
-        val who = pcloud(a, token, "userinfo").optString("email")
+        val who = online(cancelled) { pcloud(a, token, "userinfo") }.optString("email")
         return a.copy(user = who).also { save(it, token) }
     }
 
@@ -178,8 +194,8 @@ object Clouds {
                 .appendQueryParameter("code_challenge_method", "S256").appendQueryParameter("prompt", "select_account").build().toString())
         }
         check(q, state)
-        val t = token(mapOf("client_id" to ONE_ID, "grant_type" to "authorization_code", "code" to q.getQueryParameter("code").orEmpty(),
-            "redirect_uri" to back, "code_verifier" to verifier, "scope" to SCOPES))
+        val t = online(cancelled) { token(mapOf("client_id" to ONE_ID, "grant_type" to "authorization_code",
+            "code" to q.getQueryParameter("code").orEmpty(), "redirect_uri" to back, "code_verifier" to verifier, "scope" to SCOPES)) }
         val a = CloudAcc(newId("onedrive"), "onedrive", "", "")
         save(a, t.getString("refresh_token"))
         keep(a, t)
@@ -305,7 +321,8 @@ object Clouds {
         http.newCall(Request.Builder().url("$AUTHORITY/token").post(b.build()).build()).execute().use { x ->
             val o = runCatching { JSONObject(x.body!!.string()) }.getOrDefault(JSONObject())
             if (x.isSuccessful) return o
-            if (o.optString("error") in setOf("invalid_grant", "interaction_required")) throw CloudAuth("OneDrive")
+            android.util.Log.w("Kinosal", "OneDrive ${x.code}: ${o.optString("error")} ${o.optString("error_description").take(200)}")
+            if (form["grant_type"] == "refresh_token" && o.optString("error") in setOf("invalid_grant", "interaction_required")) throw CloudAuth("OneDrive")
             throw CloudError(o.optString("error_description").lineSequence().first().ifEmpty { "Microsoft odpověděl chybou ${x.code}" })
         }
     }

@@ -322,6 +322,31 @@ crashcheck "oznámení"
 grep -q "databáze: .*android-" /tmp/cloud.log && note "Databáze v cloudu" "$(grep 'databáze:' /tmp/cloud.log | tail -1)" || fail "Databáze v cloudu" "telefon do ní nezapsal"
 note "Server" "$(grep -E '^(ready|error|chyba|signál)' /tmp/cloud.log | cut -c1-220 | tail -8)"
 
+# 17) přihlášení k OneDrivu (simulovaný Microsoft): dlouhé přihlašování v prohlížeči, aplikace minutu a půl na pozadí
+adb shell am force-stop $PKG; sleep 1
+adb shell "run-as $PKG cat shared_prefs/kinosal_cloud.xml" | tr -d '\r' | sed "s|</map>|    <string name=\"od_test\">http://10.0.2.2:$(cat /tmp/ms_port)</string>\n</map>|" > /tmp/kc.xml
+adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal_cloud.xml'" < /tmp/kc.xml
+adb logcat -c; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "17"
+tap "Nastavení" "17" && sleep 2; ui "17a"
+for i in 1 2 3 4 5 6 7 8; do
+    python3 scripts/ci_ui.py texts "shots/17a.xml" | grep -q "Přihlásit" && break
+    adb shell input swipe 500 1500 500 700 400; sleep 1; ui "17a"
+done
+tap "Přihlásit" "17a" last; sleep 3
+URL=$(adb logcat -d -s KinosalLogin:I | grep -o 'http://10.0.2.2[^ ]*' | tail -1 | tr -d '\r')
+if [ -n "$URL" ]; then
+    adb shell input keyevent KEYCODE_HOME; sleep 90
+    read LP ST <<< "$(python3 -c "import sys,urllib.parse as u; q=u.parse_qs(u.urlsplit(sys.argv[1]).query); print(q['redirect_uri'][0].rsplit(':',1)[1], q['state'][0])" "$URL")"
+    adb forward tcp:18080 tcp:$LP
+    R=$(curl -s -m 60 -G "http://127.0.0.1:18080/" --data-urlencode 'code=M.C5_BAY!*$$' --data-urlencode "state=$ST")
+    echo "$R" | grep -q "Hotovo, OneDrive" && note "OneDrive: návrat z prohlížeče" "ok" || fail "OneDrive: návrat z prohlížeče" "odpověď: $(echo "$R" | cut -c1-200)"
+    sleep 8
+    grep -q "výměna kódu True" /tmp/cloud.log && note "OneDrive: výměna kódu na pozadí" "ok" || fail "OneDrive: výměna kódu" "$(grep microsoft /tmp/cloud.log | tail -3) $(adb logcat -d -s Kinosal:I | tail -5)"
+    adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; ui "17b"
+    python3 scripts/ci_ui.py texts "shots/17b.xml" | grep -q "Zkušební Uživatel" && note "OneDrive přihlášen" "ok" || fail "OneDrive přihlášen" "$(python3 scripts/ci_ui.py texts shots/17b.xml | cut -c1-500)"
+else fail "OneDrive" "přihlášení se nespustilo: $(python3 scripts/ci_ui.py texts shots/17a.xml | cut -c1-400)"; fi
+crashcheck "přihlášení k OneDrivu"
+
 CR=$(adb shell run-as $PKG cat files/crash.txt 2>/dev/null)
 [ -n "$CR" ] && fail "crash.txt" "$CR"
 LIB=$(adb shell run-as $PKG ls -la files 2>/dev/null)

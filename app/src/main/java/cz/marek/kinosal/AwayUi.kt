@@ -45,6 +45,7 @@ fun AwayDialogs(vm: AppVM) {
                         Text(if (u.prepare) "Video se dá předem uložit do cloudu a pak přehrát i mimo domov."
                             else "Domácí server odsud není vidět. Mimo domov umí Kinosál přehrávat přes pCloud nebo OneDrive.")
                         Text("Přihlaste se ke stejnému účtu, jaký má počítač doma v roli Server.", fontSize = 13.sp, color = Dim)
+                        LoginError(av)
                         if (av.loggingIn != null) LoginWait(av)
                         else TYPES.forEach { (t, n) ->
                             OutlinedButton(onClick = { av.login(t) }, Modifier.fillMaxWidth()) { Text("☁  Přihlásit k $n") }
@@ -106,6 +107,9 @@ private fun NotifyPermission(av: AwayVM) {
 }
 
 @Composable
+private fun LoginError(av: AwayVM) { av.loginError?.let { Text(it, color = Bad, fontSize = 14.sp) } }
+
+@Composable
 private fun LoginWait(av: AwayVM) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SmallProgress()
@@ -131,6 +135,7 @@ fun DbPicker(vm: AppVM, onDismiss: () -> Unit, onPicked: () -> Unit = {}) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Rozkoukané, zhlédnuté, rozpoznané filmy a nastavení. Na všech zařízeních (PC, telefon, tablet) vyberte totéž. " +
                     "V pCloudu nebo na OneDrivu se to slaďuje i mimo domov.", fontSize = 14.sp)
+                LoginError(av)
                 if (av.loggingIn != null) LoginWait(av) else {
                     OutlinedButton(onClick = { nas = true }, Modifier.fillMaxWidth()) { Text("🖧  Složka na NASu") }
                     TYPES.forEach { (t, n) ->
@@ -153,6 +158,7 @@ fun AwaySettings(vm: AppVM) {
     Sect("Mimo domov (pCloud / OneDrive)")
     Text("Když telefon doma na wifi vidí server, hraje se přímo. Jinak počítač doma nahraje vybrané video do cloudu a odtud se přehraje. " +
         "Přihlaste se ke stejnému účtu jako na počítači.", fontSize = 12.sp, color = Dim)
+    LoginError(av)
     if (av.loggingIn != null) LoginWait(av)
     TYPES.forEach { (t, n) ->
         val a = av.accounts.firstOrNull { it.type == t }

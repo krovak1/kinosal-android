@@ -3,6 +3,8 @@
 ## 2.6.1
 - Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
   video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování
+- **Přihlášení k OneDrivu**: aplikaci během přihlašování v prohlížeči Android už neuspí ani neodpojí od sítě;
+  když se přihlášení nepovede, důvod zůstane vidět v okně
 
 ## 2.6.0
 - **Přehrávání mimo domov přes pCloud nebo OneDrive**: doma na wifi hraje telefon přímo ze serveru jako dosud. Když server

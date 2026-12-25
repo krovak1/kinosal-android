@@ -154,6 +154,9 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
     // ---------------------------------------------------------------- přihlášení
     var loggingIn by mutableStateOf<String?>(null)
         private set
+    /** Důvod nezdaru zůstane vidět v okně (krátká hláška by zmizela, než se uživatel vrátí z prohlížeče). */
+    var loginError by mutableStateOf<String?>(null)
+        private set
     private var loginJob: Job? = null
     @Volatile private var loginCancel = false
 
@@ -161,10 +164,13 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
         if (loggingIn != null) return
         loggingIn = type
         loginCancel = false
+        loginError = null
+        LoginService.start(ctx)
         loginJob = scope().launch {
             try {
                 val a = withContext(Dispatchers.IO) {
                     Clouds.login(type, { url ->
+                        if (BuildConfig.DEBUG) android.util.Log.i("KinosalLogin", url)
                         ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                     }, { loginCancel })
@@ -175,8 +181,8 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                 ui?.takeIf { it.phase == "login" }?.let { show(it.media, it.startMs, it.prepare) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: android.content.ActivityNotFoundException) { vm.message = "V zařízení není prohlížeč pro přihlášení." }
-            catch (e: Exception) { if (!e.message.isNullOrEmpty()) vm.message = "Přihlášení: ${vm.describeCloud(e)}" }
-            finally { loggingIn = null }
+            catch (e: Exception) { if (!e.message.isNullOrEmpty()) loginError = "Přihlášení se nepovedlo: ${vm.describeCloud(e)}" }
+            finally { loggingIn = null; LoginService.stop(ctx) }
         }
     }
 
