@@ -138,7 +138,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); AwayWorker.foreground = true }
-    override fun onStop() { AwayWorker.foreground = false; super.onStop() }
 
     override fun onResume() {
         super.onResume()
@@ -166,6 +165,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        AwayWorker.foreground = false
         super.onStop()
         // odchod z aplikace bez PiP nebo zavření okna PiP = pauza a uložení pozice
         if (!isInPictureInPictureMode) vm.pauseAndSave()
