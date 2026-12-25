@@ -198,6 +198,16 @@ showctl "11d2"; tap "−10 s" "11d2"; sleep 12; crashcheck "po výpadku spojení
 
 # 5c) záložka Složky: zdroj → Filmy → Matrix → přehrát video přímo ze složky
 closeplayer "11f"
+# díl končí (0:45) – odpočet „Další díl za …“ může naskočit i v malém přehrávači → zrušit, ať se nespustí další díl
+for i in 1 2 3 4; do
+    ui "11g-odpocet-$i"
+    if python3 scripts/ci_ui.py texts "shots/11g-odpocet-$i.xml" | grep -q "Další díl za"; then
+        tap "Zrušit" "11g-odpocet-$i"; sleep 2; break
+    fi
+    [ -z "$(python3 scripts/ci_ui.py vbounds "shots/11g-odpocet-$i.xml")" ] && break
+    sleep 3
+done
+closeplayer "11h"
 home "12-knihovna" && tap "Složky" "12-knihovna" && sleep 3 && ui "12a-slozky"
 tap "Test NAS" "12a-slozky" && sleep 9 && ui "12b-koren" && tap "Filmy" "12b-koren" last && sleep 6 && ui "12c-filmy"
 tap "Matrix" "12c-filmy" && sleep 4 && ui "12d-matrix" && tap "The.Matrix" "12d-matrix" && sleep 12 && crashcheck "přehrávání ze složky" && playcheck "12e-slozka-prehravani"
