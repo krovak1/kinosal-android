@@ -305,9 +305,13 @@ python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -q "Chyba přehr�
 { [ -n "$T2" ] && [ "$T1" != "$T2" ]; } && note "Výpadek signálu" "navázalo: $T1 → $T2" || fail "Výpadek signálu" "čas neběží ($T1 → $T2)"
 note "Log: cloud" "$(adb logcat -d -s KinosalVLC:I | tail -12 | cut -c1-200 | tr '\n' ' ')"
 # příprava předem, aplikace na pozadí → oznámení „Připraveno“
-adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "16"
+adb shell am force-stop $PKG; sleep 1
+adb shell "run-as $PKG cat shared_prefs/kinosal.xml" | tr -d '\r' | sed 's|</map>|    <string name="away_cloud">space</string>\n</map>|' > /tmp/k.xml
+adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal.xml'" < /tmp/k.xml
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "16"
 tap "Filmy" "16" && sleep 3; ui "16a"; tap "Pel" "16a" && sleep 3; ui "16b"
-tap "Do cloudu" "16b" && sleep 4; ui "16c"; tap "Nahrát do pCloudu" "16c"; sleep 2; ui "16d"
+tap "Do cloudu" "16b" && sleep 3; ui "16c"
+python3 scripts/ci_ui.py texts shots/16c.xml | grep -qE "Požadavek odeslán|Server|Připraveno" && note "Výchozí cloud" "nahrává se bez potvrzení" || fail "Výchozí cloud" "$(python3 scripts/ci_ui.py texts shots/16c.xml | cut -c1-200)"
 adb shell input keyevent KEYCODE_HOME; sleep 25
 N=$(adb shell dumpsys notification --noredact | tr -d '\r')
 if echo "$N" | grep -q "Připraveno. Klepnutím"; then note "Oznámení" "Připraveno – ok"; else

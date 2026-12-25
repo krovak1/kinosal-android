@@ -24,8 +24,8 @@ android {
         applicationId = "cz.marek.kinosal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "2.6.0"
+        versionCode = 30
+        versionName = "2.6.1"
     }
 
     // VLC má nativní knihovny pro každý procesor → menší APK pro konkrétní procesor + univerzální pro jistotu

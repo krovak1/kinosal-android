@@ -56,8 +56,27 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                 h != null && h.second.startsWith("z") && h.third == null -> request(h.first)
                 h != null -> follow(base.copy(phase = "wait", acc = h.first, rid = h.second, st = h.third))
                 err != null -> ui = base.copy(phase = "error", error = vm.describeCloud(err!!))
-                else -> ui = base.copy(phase = "choose")
+                else -> {
+                    val a = withContext(Dispatchers.IO) { pick() }
+                    if (a != null) request(a) else ui = base.copy(phase = "choose")
+                }
             }
+        }
+    }
+
+    /** „Výchozí cloud“: ask | pcloud | onedrive | space (kde je víc místa). */
+    var defaultCloud: String
+        get() = vm.store.getString("away_cloud") ?: "ask"
+        set(v) = vm.store.putString("away_cloud", v)
+
+    /** Účet podle volby „Výchozí cloud“, null = zeptat se. */
+    private fun pick(): CloudAcc? {
+        val l = accounts
+        return when (val m = defaultCloud) {
+            "ask" -> null
+            "space" -> if (l.size < 2) l.firstOrNull() else
+                l.mapNotNull { a -> try { a to Clouds.free(a) } catch (_: Exception) { null } }.maxByOrNull { it.second }?.first
+            else -> l.firstOrNull { it.type == m }
         }
     }
 

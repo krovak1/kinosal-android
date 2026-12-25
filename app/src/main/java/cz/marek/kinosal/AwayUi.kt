@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -166,6 +167,13 @@ fun AwaySettings(vm: AppVM) {
         }
     }
     if (av.accounts.isEmpty()) return
+    var def by remember { mutableStateOf(av.defaultCloud) }
+    Text("Výchozí cloud (video se začne nahrávat hned, bez potvrzování)", modifier = Modifier.padding(top = 6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("ask" to "Vždy se zeptat", "pcloud" to "pCloud", "onedrive" to "OneDrive", "space" to "Kde je víc místa").forEach { (k, n) ->
+            FilterChip(selected = def == k, onClick = { def = k; av.defaultCloud = k }, label = { Text(n) })
+        }
+    }
     var pre by remember { mutableStateOf(vm.store.prefs.getBoolean("away_prefetch", true)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("U seriálů chystat rovnou i další díl", Modifier.weight(1f))

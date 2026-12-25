@@ -1,5 +1,9 @@
 # Změny
 
+## 2.6.1
+- Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
+  video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování
+
 ## 2.6.0
 - **Přehrávání mimo domov přes pCloud nebo OneDrive**: doma na wifi hraje telefon přímo ze serveru jako dosud. Když server
   není vidět (data, cizí wifi), nabídne nahrání do cloudu – počítač doma s Kinosálem 2.7 v roli **Server** video nahraje

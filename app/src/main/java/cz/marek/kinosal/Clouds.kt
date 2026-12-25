@@ -260,6 +260,11 @@ object Clouds {
         }
     }
 
+    /** Volné místo v bajtech. */
+    fun free(a: CloudAcc): Long =
+        if (a.type == "pcloud") pcloud(a, secret(a), "userinfo").let { it.optLong("quota") - it.optLong("usedquota") }
+        else graph(a, "$GRAPH/me/drive?\$select=quota").getJSONObject("quota").let { it.optLong("total") - it.optLong("used") }
+
     fun delete(a: CloudAcc, rel: String, dir: Boolean = false) {
         try {
             if (a.type == "pcloud") pcloud(a, secret(a), if (dir) "deletefolderrecursive" else "deletefile", "path" to "/" + full(rel))
