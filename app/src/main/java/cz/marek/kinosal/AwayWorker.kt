@@ -36,6 +36,8 @@ class AwayWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
 
         /** Požadavek, jehož okno má uživatel právě otevřené (oznámení „Připraveno“ by bylo navíc). */
         @Volatile var visible: String? = null
+        /** Aplikace je na obrazovce (v pozadí se oznámení pošle, i když okno zůstalo otevřené). */
+        @Volatile var foreground = false
 
         fun start(ctx: Context, a: CloudAcc, rid: String, mediaId: Long, title: String) {
             val w = OneTimeWorkRequestBuilder<AwayWorker>()
@@ -96,7 +98,7 @@ class AwayWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
             if (st == null && seen && ++gone >= 3) return@withContext Result.success()          // zrušeno z jiného zařízení
             if (st != null) { seen = true; gone = 0 }
             if (st != null && (st.state == "ready" || st.state == "error")) {
-                if (visible != rid && allowed()) {
+                if (!(foreground && visible == rid) && allowed()) {
                     val n = builder(CH_READY, if (st.state == "ready") "Připraveno. Klepnutím spustíte." else st.text())
                         .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build()
                     try { NotificationManagerCompat.from(applicationContext).notify(nid + 1, n) } catch (_: SecurityException) {}

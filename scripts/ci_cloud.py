@@ -18,7 +18,7 @@ from kinosal.server import core  # noqa: E402
 F, hosts = fakepcloud.start()
 F.oauth = {"T"}
 F.tokens["T"] = "test@example.com"
-F.throttle = 0.15                       # ~1,7 MB/s, ať se video nestáhne celé dopředu
+F.throttle = 3                          # ~85 kB/s: film se načítá průběžně a výpadek ho opravdu zastaví
 acc = {"id": "p1", "type": "pcloud", "host": hosts["eu"], "scheme": "http", "token": "T", "user": "test@example.com"}
 open("/tmp/cloud_port", "w").write(hosts["eu"].rsplit(":", 1)[1])
 

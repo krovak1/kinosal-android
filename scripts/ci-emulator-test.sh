@@ -296,14 +296,14 @@ for i in $(seq 1 20); do
     python3 scripts/ci_ui.py texts "shots/15d-prubeh.xml" | grep -q "Připraveno k přehrání" && { OK=1; break; }
 done
 if [ "$OK" = 1 ]; then tap "▶  Přehrát" "15d-prubeh"; else fail "Mimo domov" "video se nepřipravilo: $(tail -5 /tmp/cloud.log | cut -c1-400)"; fi
-sleep 12; crashcheck "přehrávání z cloudu"; playcheck "15e-z-cloudu"; imgcheck "15f-obraz-z-cloudu" top 15
+sleep 22; crashcheck "přehrávání z cloudu"; playcheck "15e-z-cloudu"; imgcheck "15f-obraz-z-cloudu" top 15
 # výpadek signálu 35 s a jiná síť (staré adresy videa přestanou platit)
-touch /tmp/cloud_down; sleep 35; rm -f /tmp/cloud_down; sleep 16
+touch /tmp/cloud_down; sleep 35; rm -f /tmp/cloud_down; sleep 25
 showctl "15g-po-vypadku"; T1=$(python3 scripts/ci_ui.py texts shots/15g-po-vypadku.xml | grep -oE '[0-9]+:[0-9]{2}' | head -1)
 sleep 6; showctl "15h-po-vypadku"; T2=$(python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -oE '[0-9]+:[0-9]{2}' | head -1)
 python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -q "Chyba přehrávání" && fail "Výpadek signálu" "přehrávač skončil chybou"
 { [ -n "$T2" ] && [ "$T1" != "$T2" ]; } && note "Výpadek signálu" "navázalo: $T1 → $T2" || fail "Výpadek signálu" "čas neběží ($T1 → $T2)"
-note "Log: cloud" "$(adb logcat -d -s KinosalVLC:I | tail -12 | cut -c1-160 | tr '\n' ' ')"
+note "Log: cloud" "$(adb logcat -d -s KinosalVLC:I | tail -12 | cut -c1-200 | tr '\n' ' ')"
 # příprava předem, aplikace na pozadí → oznámení „Připraveno“
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "16"
 tap "Filmy" "16" && sleep 3; ui "16a"; tap "Pel" "16a" && sleep 3; ui "16b"

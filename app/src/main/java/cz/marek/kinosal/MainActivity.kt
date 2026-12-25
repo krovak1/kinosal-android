@@ -137,6 +137,9 @@ class MainActivity : ComponentActivity() {
         vm.play(id)
     }
 
+    override fun onStart() { super.onStart(); AwayWorker.foreground = true }
+    override fun onStop() { AwayWorker.foreground = false; super.onStop() }
+
     override fun onResume() {
         super.onResume()
         updatePipParams()
