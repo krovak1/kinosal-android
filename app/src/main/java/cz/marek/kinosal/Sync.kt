@@ -1,14 +1,10 @@
 package cz.marek.kinosal
 
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.EnumSet
 
 /**
  * Databáze sledování na NASu, společná s PC verzí (kinosal/sync.py).
@@ -42,6 +38,8 @@ object NasSync {
 
     fun label(s: SmbSource?): String {
         if (s == null) return "není vybraná"
+        if (DbIo.isCloud(s)) return "☁ " + (Clouds.get(s.host.removePrefix("cloud:"))?.let { a -> a.name + if (a.user.isNotEmpty()) " (${a.user})" else "" }
+            ?: "účet už není přihlášený")
         val p = s.path.replace('/', '\\').trim('\\')
         return "\\\\${s.serverName.ifBlank { s.host }}\\${s.share}" + if (p.isNotEmpty()) "\\$p" else ""
     }
@@ -50,26 +48,9 @@ object NasSync {
         listOf(s.share, s.path.replace('\\', '/').trim('/'), rel.replace('\\', '/').trim('/'))
             .filter { it.isNotEmpty() }.joinToString("/").lowercase()
 
-    private fun mkdirs(root: SmbSource) {
-        val sh = SmbPool.share(root)
-        val full = SmbPool.fullPath(root, DIR)
-        var cur = ""
-        for (part in full.split('\\').filter { it.isNotEmpty() }) {
-            cur = if (cur.isEmpty()) part else "$cur\\$part"
-            try { if (!sh.folderExists(cur)) sh.mkdir(cur) } catch (_: Exception) {}
-        }
-    }
-
-    private fun readText(root: SmbSource, rel: String): String =
-        SmbPool.openRead(root, rel).use { f -> f.inputStream.readBytes().toString(Charsets.UTF_8) }
-
-    private fun writeText(root: SmbSource, rel: String, text: String) {
-        SmbPool.share(root).openFile(SmbPool.fullPath(root, rel),
-            EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OVERWRITE_IF, null).use { f ->
-            f.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        }
-    }
+    private fun mkdirs(root: SmbSource) = DbIo.mkdirs(root, DIR)
+    private fun readText(root: SmbSource, rel: String): String = DbIo.read(root, rel).toString(Charsets.UTF_8)
+    private fun writeText(root: SmbSource, rel: String, text: String) = DbIo.write(root, rel, text.toByteArray(Charsets.UTF_8))
 
     private data class Loc(val m: MediaFile, val k: String?, val f: String?)
 
@@ -91,9 +72,13 @@ object NasSync {
         val root = target(store) ?: return Result(0, emptyList(), "Není vybraná složka pro databázi (Nastavení).")
         val me = deviceId(store)
         val entries = try {
-            SmbPool.list(root, DIR)
+            DbIo.list(root, DIR)
         } catch (e: Exception) {
-            try { mkdirs(root); SmbPool.list(root, DIR) } catch (e2: Exception) {
+            if (DbIo.offline(e)) {
+                SmbPool.reset()
+                return Result(0, emptyList(), "${label(root)} teď není dostupné, sladí se příště")
+            }
+            try { mkdirs(root); DbIo.list(root, DIR) } catch (e2: Exception) {
                 if (SmbPool.isConnectionError(e2)) SmbPool.reset()
                 return Result(0, emptyList(), "Na ${label(root)} nejde číst ani vytvořit složku (${e2.message})")
             }

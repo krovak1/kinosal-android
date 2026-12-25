@@ -75,7 +75,7 @@ class NasImageInterceptor(private val ctx: android.content.Context) : coil.inter
         val req = chain.request
         val url = req.data as? String ?: return chain.proceed(req)
         val prefix = "https://image.tmdb.org/t/p/"
-        if (!url.startsWith(prefix) || !Nas.enabled) return chain.proceed(req)
+        if (!url.startsWith(prefix) || !Nas.media) return chain.proceed(req)
         val rel = Nas.imgRel(url.removePrefix(prefix)) ?: return chain.proceed(req)
         val loader = coil.Coil.imageLoader(ctx)
         val inCoil = loader.diskCache?.openSnapshot(url)?.use { true } ?: false

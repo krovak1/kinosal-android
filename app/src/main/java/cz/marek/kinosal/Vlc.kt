@@ -47,6 +47,44 @@ object LocalStream {
     fun url(st: Store, sourceId: String, rel: String): String =
         "http://127.0.0.1:${start(st)}/$sourceId/" + PathCodec.encode(rel)
 
+    // --- video z cloudu: http://127.0.0.1:<port>/cloud/<účet>/<cesta>?<velikost>
+    fun cloudUrl(st: Store, a: CloudAcc, rel: String, size: Long): String =
+        "http://127.0.0.1:${start(st)}/cloud/${a.id}/" + PathCodec.encode(rel) + (if (size > 0) "?$size" else "")
+
+    private fun serveCloud(out: OutputStream, method: String, target: String, range: String?) {
+        val path = target.substringBefore('?').trimStart('/').removePrefix("cloud/")
+        val a = Clouds.get(path.substringBefore('/'))
+        val rel = PathCodec.decode(path.substringAfter('/', ""))
+        if (a == null || rel.isEmpty()) { head(out, "404 Not Found", 0, null); return }
+        val size = target.substringAfter('?', "").toLongOrNull()
+        if (size == null) {                                   // titulky: malé, přečtou se celé
+            val b = Clouds.read(a, rel)
+            head(out, "200 OK", b.size.toLong(), null)
+            if (method != "HEAD") { out.write(b); out.flush() }
+            return
+        }
+        val m = range?.let { Regex("bytes=(\\d*)-(\\d*)").find(it) }
+        var from = m?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        var to = m?.groupValues?.get(2)?.toLongOrNull() ?: (size - 1)
+        if (m != null && m.groupValues[1].isEmpty()) { from = maxOf(0L, size - to); to = size - 1 }
+        to = minOf(to, size - 1)
+        if (from >= size) { head(out, "416 Range Not Satisfiable", 0, "Content-Range: bytes */$size"); return }
+        head(out, if (m != null) "206 Partial Content" else "200 OK", to - from + 1,
+            if (m != null) "Content-Range: bytes $from-$to/$size" else null)
+        if (method == "HEAD") return
+        Away.Reader(a, rel, from, size).use { r ->
+            val buf = ByteArray(128 * 1024)
+            var left = to - from + 1
+            while (left > 0) {
+                val n = r.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                if (n < 0) break
+                out.write(buf, 0, n)
+                left -= n
+            }
+            out.flush()
+        }
+    }
+
     private fun serve(sock: Socket) {
         sock.use { c ->
             try {
@@ -63,6 +101,7 @@ object LocalStream {
                     if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim()
                 }
                 val out = c.getOutputStream()
+                if (parts[1].startsWith("/cloud/")) { serveCloud(out, method, parts[1], range); return }
                 val path = parts[1].substringBefore('?').trimStart('/')
                 val sid = path.substringBefore('/')
                 val rel = PathCodec.decode(path.substringAfter('/', ""))
@@ -327,20 +366,21 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
      * Přehrát soubor. [viaProxy] = rovnou přes místní server (např. když přímé smb:// selhalo).
      * [subs] = relativní cesty externích titulků.
      */
-    fun play(s: SmbSource, rel: String, startMs: Long, subs: List<String>, viaProxy: Boolean) {
-        direct = !viaProxy
+    fun play(s: SmbSource, rel: String, startMs: Long, subs: List<String>, viaProxy: Boolean,
+             cloud: Pair<CloudAcc, AwayStatus>? = null) {
+        direct = !viaProxy && cloud == null
         started = false
         knownLength = 0L
         videoOff = false
-        log("přehrát ${if (direct) "přímo smb://" else "přes Kinosál"}: $rel od ${startMs / 1000} s")
+        log("přehrát ${if (cloud != null) "z cloudu (${cloud.first.name})" else if (direct) "přímo smb://" else "přes Kinosál"}: $rel od ${startMs / 1000} s")
         autoSubsDone = false
         lastTime = startMs
         cb.onBuffering(true)
-        val local = Downloads.file(store, s.id, rel)
+        val local = if (cloud != null) null else Downloads.file(store, s.id, rel)
         if (local != null) direct = false
-        val url = if (local != null) Uri.fromFile(local).toString() else if (direct) smbUrl(s, rel) else LocalStream.url(store, s.id, rel)
+        val url = if (cloud != null) LocalStream.cloudUrl(store, cloud.first, cloud.second.file, cloud.second.size) else if (local != null) Uri.fromFile(local).toString() else if (direct) smbUrl(s, rel) else LocalStream.url(store, s.id, rel)
         val media = Media(lib, Uri.parse(url))
-        media.addOption(":network-caching=${store.bufferSec.coerceIn(1, 30) * 1000}")
+        media.addOption(":network-caching=${(if (cloud != null) maxOf(10, store.bufferSec) else store.bufferSec).coerceIn(1, 30) * 1000}")
         // Hardwarové dekódování BEZ přímého vykreslování (jako volba „Akcelerace dekódování“ v aplikaci VLC):
         // přímé vykreslování váže dekodér na jednu plochu → po posunu, celé obrazovce nebo PiP jen černo
         if (store.hwDecode) {
@@ -358,7 +398,8 @@ class VlcEngine(ctx: Context, private val store: Store, private val cb: Callback
         if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
         for (sub in subs) {
             try {
-                media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, LocalStream.url(store, s.id, sub)))
+                media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, 
+                    if (cloud != null) LocalStream.cloudUrl(store, cloud.first, sub, 0) else LocalStream.url(store, s.id, sub)))
             } catch (_: Throwable) {}
         }
         mp.setMedia(media)

@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         // jeho init zapisuje stav (spuštění skenu) a to by shodilo aplikaci
         // („Cannot modify a state object in a read-only snapshot“ – pád při každém startu se zdrojem)
         vm.hashCode()
+        if (savedInstanceState == null) fromNotification(intent)
         enableEdgeToEdge()
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
@@ -121,6 +122,19 @@ class MainActivity : ComponentActivity() {
             enterPictureInPictureMode(pipParams())
         } catch (_: Exception) {
         }
+    }
+
+    /** Klepnutí na oznámení „Připraveno“. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        fromNotification(intent)
+    }
+
+    private fun fromNotification(i: Intent?) {
+        val id = i?.getLongExtra(AwayWorker.EXTRA_MEDIA, -1L) ?: -1L
+        if (id < 0) return
+        i?.removeExtra(AwayWorker.EXTRA_MEDIA)
+        vm.play(id)
     }
 
     override fun onResume() {

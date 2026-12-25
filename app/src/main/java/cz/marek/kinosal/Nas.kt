@@ -1,12 +1,8 @@
 package cz.marek.kinosal
 
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
-import java.util.EnumSet
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -36,27 +32,23 @@ object Nas {
 
     val enabled: Boolean get() = target != null && System.currentTimeMillis() >= downUntil
 
-    private fun missing(e: Throwable) = (e.message ?: "").let {
-        it.contains("NOT_FOUND", true) || it.contains("0xc0000034", true) || it.contains("0xc000003a", true)
-    }
+    private fun missing(e: Throwable) = DbIo.missing(e)
 
     private fun fail(e: Throwable) {
-        if (SmbPool.isConnectionError(e)) {
+        if (DbIo.offline(e)) {
             downUntil = System.currentTimeMillis() + 5 * 60_000
             SmbPool.reset()
         }
     }
 
+    /** Databáze v cloudu: plakáty a popisy si telefon bere rovnou z TMDB (rychlejší a šetří data), do cloudu je ukládá PC. */
+    val media: Boolean get() = enabled && !DbIo.isCloud(target)
+
     private fun ensureDir(rel: String) {
         val t = target ?: return
         synchronized(made) { if (rel in made) return }
         try {
-            val sh = SmbPool.share(t)
-            var cur = ""
-            for (part in SmbPool.fullPath(t, "$ROOT/$rel").split('\\').filter { it.isNotEmpty() }) {
-                cur = if (cur.isEmpty()) part else "$cur\\$part"
-                try { if (!sh.folderExists(cur)) sh.mkdir(cur) } catch (_: Exception) {}
-            }
+            DbIo.mkdirs(t, "$ROOT/$rel")
             synchronized(made) { made += rel }
         } catch (e: Exception) { fail(e) }
     }
@@ -65,7 +57,7 @@ object Nas {
         val t = target ?: return null
         if (!enabled) return null
         return try {
-            SmbPool.openRead(t, "$ROOT/$rel").use { f -> f.inputStream.readBytes() }
+            DbIo.read(t, "$ROOT/$rel")
         } catch (e: Exception) {
             if (!missing(e)) fail(e)
             null
@@ -77,9 +69,7 @@ object Nas {
         if (!enabled) return false
         return try {
             if (rel.contains('/')) ensureDir(rel.substringBeforeLast('/'))
-            SmbPool.share(t).openFile(SmbPool.fullPath(t, "$ROOT/$rel"),
-                EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
-                SMB2CreateDisposition.FILE_OVERWRITE_IF, null).use { f -> f.outputStream.use { it.write(data) } }
+            DbIo.write(t, "$ROOT/$rel", data)
             true
         } catch (e: Exception) { fail(e); false }
     }
@@ -93,7 +83,7 @@ object Nas {
     fun listNames(rel: String): List<String> {
         val t = target ?: return emptyList()
         if (!enabled) return emptyList()
-        return try { SmbPool.list(t, "$ROOT/$rel").filter { !it.isDir }.map { it.name } } catch (e: Exception) {
+        return try { DbIo.list(t, "$ROOT/$rel").filter { !it.isDir }.map { it.name } } catch (e: Exception) {
             if (!missing(e)) fail(e); emptyList()
         }
     }
@@ -118,6 +108,7 @@ object Nas {
     }
 
     fun tmdbGet(path: String, params: Map<String, String>): JSONObject? {
+        if (!media) return null
         val d = readJson(tmdbRel(path, params)) ?: return null
         val kind = if ("/season/" in path) "season" else path.trim('/').substringBefore('/')
         val ttlDays = when (kind) { "tv", "season" -> 7; else -> 60 }
@@ -129,6 +120,7 @@ object Nas {
     }
 
     fun tmdbPut(path: String, params: Map<String, String>, data: JSONObject) {
+        if (!media) return
         val rel = tmdbRel(path, params)
         later {
             val merged = readJson(rel) ?: JSONObject()

@@ -178,16 +178,15 @@ fun App(vm: AppVM) {
         onDismissRequest = { vm.syncAsked(); askDb = false },
         title = { Text("Databáze sledování") },
         text = {
-            Text("Kam na NASu ukládat, kde jste skončili a co máte zhlédnuté? Na všech zařízeních (PC, telefon, " +
-                "tablet) pak vyberte stejnou složku a můžete pokračovat tam, kde jste přestali jinde.\n\n" +
+            Text("Kam ukládat, kde jste skončili a co máte zhlédnuté? Může to být složka na NASu, pCloud nebo OneDrive. " +
+                "Na všech zařízeních (PC, telefon, tablet) pak vyberte totéž a můžete pokračovat tam, kde jste přestali jinde.\n\n" +
                 "Lze změnit kdykoli v Nastavení.")
         },
-        confirmButton = { Button(onClick = { askDb = false; pickDb = true }) { Text("Vybrat složku") } },
+        confirmButton = { Button(onClick = { askDb = false; pickDb = true }) { Text("Vybrat") } },
         dismissButton = { TextButton(onClick = { vm.syncAsked(); askDb = false }) { Text("Teď ne") } },
     )
-    if (pickDb) NetworkSheet(vm, onDismiss = { vm.syncAsked(); pickDb = false }, pickFolder = true) { s ->
-        vm.chooseSyncLocation(s); pickDb = false
-    }
+    if (pickDb) DbPicker(vm, onDismiss = { vm.syncAsked(); pickDb = false })
+    AwayDialogs(vm)
 
     Surface(Modifier.fillMaxSize().background(bgBrush()), color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground) {
@@ -536,12 +535,10 @@ private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) 
             TextButton(onClick = onSettings) { Text("Nastavení") }
         }
         var restore by remember { mutableStateOf(false) }
-        OutlinedButton(onClick = { restore = true }) { Text("⟲  Obnovit z databáze na NASu") }
-        Text("Máte Kinosál na PC nebo jiném zařízení? Vyberte stejnou složku s databází – převezme se nastavení, " +
+        OutlinedButton(onClick = { restore = true }) { Text("⟲  Obnovit z databáze (NAS, cloud)") }
+        Text("Máte Kinosál na PC nebo jiném zařízení? Vyberte, kde má databázi – převezme se nastavení, " +
             "zdroje, rozpoznané filmy, metadata, obrázky i rozkoukané.", fontSize = 12.sp, color = Dim)
-        if (restore) NetworkSheet(vm, onDismiss = { restore = false }, pickFolder = true) { s ->
-            vm.chooseSyncLocation(s); restore = false
-        }
+        if (restore) DbPicker(vm, onDismiss = { restore = false })
         // automaticky nalezené servery jako karty „Přidat“
         if (noSources) DiscoveredCards(vm) { addFrom = it }
     }
@@ -824,6 +821,9 @@ fun ItemMenuHost(vm: AppVM) {
             Column {
                 if (it.mediaId != null && it.type != "show") {
                     MenuRow("▶  Přehrát") { vm.contextItem = null; vm.play(it.mediaId, it.position.takeIf { p -> p > 0 }) }
+                    if (vm.away.accounts.isNotEmpty()) MenuRow("☁  Připravit v cloudu") {
+                        vm.contextItem = null; vm.store.media(it.mediaId)?.let { m -> vm.away.show(m, null, prepare = true) }
+                    }
                 }
                 if (it.type == "movie" || it.type == "show") {
                     MenuRow("Zobrazit detail") { vm.contextItem = null; openItem(vm, it) }

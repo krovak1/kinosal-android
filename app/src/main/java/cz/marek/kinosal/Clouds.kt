@@ -1,0 +1,393 @@
+package cz.marek.kinosal
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.util.Base64
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** Účet v cloudu (stejné účty používá PC verze, kinosal/cloud.py). */
+data class CloudAcc(val id: String, val type: String, val user: String, val base: String) {
+    val name: String get() = if (type == "pcloud") "pCloud" else "OneDrive"
+}
+
+open class CloudError(msg: String) : IOException(msg)
+class CloudMissing(msg: String = "V cloudu to není") : CloudError(msg)
+class CloudAuth(service: String) : CloudError("Přihlášení k $service vypršelo – přihlaste se znovu v Nastavení")
+
+/**
+ * pCloud a OneDrive přímo přes jejich API, vše ve složce Kinosal (OneDrive: ve vlastní složce aplikace).
+ * Cesty jsou relativní k této složce. Volat mimo hlavní vlákno.
+ */
+object Clouds {
+    // registrace Marka Chromého, veřejní klienti bez tajného klíče – stejné jako PC verze a AudioForge
+    private const val PCLOUD_ID = "FP1Y84oXQ18"
+    private const val PCLOUD_PORT = 53682          // návratová adresa je u registrace napevno
+    private const val ONE_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
+    private const val AUTHORITY = "https://login.microsoftonline.com/common/oauth2/v2.0"
+    private const val GRAPH = "https://graph.microsoft.com/v1.0"
+    private const val APPROOT = "$GRAPH/me/drive/special/approot"
+    private const val SCOPES = "Files.Read Files.ReadWrite.AppFolder offline_access"
+    private const val ROOT = "Kinosal"
+    private val JSON = "application/json".toMediaType()
+    private val BIN = "application/octet-stream".toMediaType()
+
+    data class Entry(val name: String, val isDir: Boolean, val size: Long)
+
+    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor { c ->
+            c.proceed(c.request().newBuilder().header("User-Agent",
+                "Kinosal/${BuildConfig.VERSION_NAME} (Android; https://github.com/krovak1/kinosal-android)").build())
+        }.build()
+
+    // vlastní soubor: přihlášení se nezálohuje na NAS ani do zálohy Androidu (res/xml/zaloha*.xml)
+    private lateinit var prefs: SharedPreferences
+    private val access = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    fun init(ctx: Context) {
+        if (!::prefs.isInitialized) prefs = ctx.applicationContext.getSharedPreferences("kinosal_cloud", Context.MODE_PRIVATE)
+    }
+
+    // ---------------------------------------------------------------- účty
+    fun all(): List<CloudAcc> = try {
+        val a = JSONArray(prefs.getString("accounts", "[]"))
+        (0 until a.length()).map { a.getJSONObject(it) }
+            .map { CloudAcc(it.getString("id"), it.getString("type"), it.optString("user"), it.optString("base")) }
+    } catch (_: Exception) { emptyList() }
+
+    fun get(id: String) = all().firstOrNull { it.id == id }
+    fun ofType(type: String) = all().firstOrNull { it.type == type }
+
+    private fun save(acc: CloudAcc, secret: String) {
+        val list = all().filter { it.type != acc.type } + acc
+        store(list)
+        prefs.edit().putString("secret_${acc.id}", secret).apply()
+    }
+
+    fun remove(id: String) {
+        store(all().filter { it.id != id })
+        prefs.edit().remove("secret_$id").apply()
+        access.remove(id)
+    }
+
+    private fun store(list: List<CloudAcc>) {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("type", it.type).put("user", it.user).put("base", it.base)) }
+        prefs.edit().putString("accounts", a.toString()).apply()
+    }
+
+    private fun secret(a: CloudAcc) = prefs.getString("secret_${a.id}", null) ?: throw CloudAuth(a.name)
+
+    // ---------------------------------------------------------------- přihlášení v prohlížeči
+    private const val B64 = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+    private fun random(n: Int) = Base64.encodeToString(ByteArray(n).also { SecureRandom().nextBytes(it) }, B64)
+    private fun newId(type: String) = type.first() + random(6).filter { it.isLetterOrDigit() }.lowercase()
+
+    /** Počká na odpověď z prohlížeče na adrese localhost v tomto telefonu. [port] 0 = libovolný volný. */
+    private fun listen(port: Int, service: String, cancelled: () -> Boolean, start: (String) -> Unit): Uri {
+        val srv = try { ServerSocket(port, 5, InetAddress.getByName("127.0.0.1")) }
+            catch (e: IOException) { throw CloudError("Přihlášení teď nejde spustit, port $port používá jiná aplikace.") }
+        srv.use {
+            srv.soTimeout = 500
+            val back = "http://localhost:${srv.localPort}"
+            start(back)
+            val end = System.currentTimeMillis() + 300_000
+            while (System.currentTimeMillis() < end && !cancelled()) {
+                val s = try { srv.accept() } catch (_: SocketTimeoutException) { continue }
+                s.use {
+                    it.soTimeout = 5000
+                    val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull().orEmpty()
+                    val u = Uri.parse(back + line.split(' ').getOrElse(1) { "/ne" })
+                    val ok = u.getQueryParameter("code") != null || u.getQueryParameter("access_token") != null
+                    val done = ok || u.getQueryParameter("error") != null
+                    // pCloud vrací přihlášení za znakem #, který prohlížeč serveru neposílá; stránka ho předá sama
+                    val hash = !done && u.path == "/"
+                    val text = if (ok) "Hotovo, $service je připojený." else if (hash) "Dokončuji přihlášení…" else "Přihlášení se nepovedlo."
+                    val html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Kinosál</title>" +
+                        "<body style='font:18px sans-serif;background:#0d1014;color:#e8ebf0;display:grid;place-items:center;height:90vh;text-align:center'>" +
+                        "<div><h2>$text</h2><p><a style='color:#2dd4bf' href='kinosal://zpet'>Zpět do Kinosálu</a></div>" +
+                        if (hash) "<script>if(location.hash.length>1)location.replace('/cb?'+location.hash.substring(1))</script>" else ""
+                    val body = (if (done || hash) html else "").toByteArray()
+                    runCatching {
+                        it.getOutputStream().apply {
+                            write(("HTTP/1.1 ${if (done || hash) "200 OK" else "404 Not Found"}\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                                "Content-Length: ${body.size}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n").toByteArray())
+                            write(body)
+                            flush()
+                        }
+                    }
+                    if (done) return u
+                }
+            }
+        }
+        throw CloudError(if (cancelled()) "" else "Přihlášení vypršelo, zkuste to znovu.")
+    }
+
+    private fun check(q: Uri, state: String) {
+        if (q.getQueryParameter("state") != state) throw CloudError("Neplatná odpověď přihlášení")
+        if (q.getQueryParameter("error") != null) throw CloudError(q.getQueryParameter("error_description") ?: "Přihlášení se nepovedlo")
+    }
+
+    fun login(type: String, open: (String) -> Unit, cancelled: () -> Boolean): CloudAcc =
+        if (type == "pcloud") loginPcloud(open, cancelled) else loginOne(open, cancelled)
+
+    private fun loginPcloud(open: (String) -> Unit, cancelled: () -> Boolean): CloudAcc {
+        val state = random(16)
+        val q = listen(PCLOUD_PORT, "pCloud", cancelled) { back ->
+            open(Uri.parse("https://my.pcloud.com/oauth2/authorize").buildUpon().appendQueryParameter("client_id", PCLOUD_ID)
+                .appendQueryParameter("response_type", "token").appendQueryParameter("redirect_uri", "$back/")
+                .appendQueryParameter("state", state).build().toString())
+        }
+        check(q, state)
+        val token = q.getQueryParameter("access_token") ?: throw CloudError("pCloud nevrátil přihlášení")
+        // účet je buď v Evropě, nebo v USA; token se nesmí poslat nikam jinam
+        val host = q.getQueryParameter("hostname")?.takeIf { it == "api.pcloud.com" || it == "eapi.pcloud.com" }
+            ?: if (q.getQueryParameter("locationid") == "2") "eapi.pcloud.com" else "api.pcloud.com"
+        val a = CloudAcc(newId("pcloud"), "pcloud", "", "https://$host")
+        val who = pcloud(a, token, "userinfo").optString("email")
+        return a.copy(user = who).also { save(it, token) }
+    }
+
+    private fun loginOne(open: (String) -> Unit, cancelled: () -> Boolean): CloudAcc {
+        val verifier = random(48)
+        val state = random(16)
+        val hash = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()), B64)
+        var back = ""
+        val q = listen(0, "OneDrive", cancelled) {
+            back = it
+            open(Uri.parse("$AUTHORITY/authorize").buildUpon().appendQueryParameter("client_id", ONE_ID)
+                .appendQueryParameter("response_type", "code").appendQueryParameter("redirect_uri", back)
+                .appendQueryParameter("response_mode", "query").appendQueryParameter("scope", SCOPES)
+                .appendQueryParameter("state", state).appendQueryParameter("code_challenge", hash)
+                .appendQueryParameter("code_challenge_method", "S256").appendQueryParameter("prompt", "select_account").build().toString())
+        }
+        check(q, state)
+        val t = token(mapOf("client_id" to ONE_ID, "grant_type" to "authorization_code", "code" to q.getQueryParameter("code").orEmpty(),
+            "redirect_uri" to back, "code_verifier" to verifier, "scope" to SCOPES))
+        val a = CloudAcc(newId("onedrive"), "onedrive", "", "")
+        save(a, t.getString("refresh_token"))
+        keep(a, t)
+        val who = runCatching {
+            graph(a, "$GRAPH/me/drive?\$select=owner").getJSONObject("owner").getJSONObject("user").optString("displayName")
+        }.getOrDefault("")
+        return a.copy(user = who).also { save(it, prefs.getString("secret_${a.id}", null)!!) }
+    }
+
+    // ---------------------------------------------------------------- společné
+    private fun enc(rel: String) = Uri.encode(rel.trim('/'), "/")
+    private fun full(rel: String) = listOf(ROOT, rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+
+    fun list(a: CloudAcc, rel: String): List<Entry> {
+        if (a.type == "pcloud") {
+            val v = pcloud(a, secret(a), "listfolder", "path" to "/" + full(rel)).getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
+            return (0 until v.length()).map { v.getJSONObject(it) }.map { Entry(it.getString("name"), it.optBoolean("isfolder"), it.optLong("size")) }
+        }
+        val out = ArrayList<Entry>()
+        var url = item(rel) + "/children?\$top=200&\$select=name,size,folder"
+        while (url.isNotEmpty()) {
+            val o = graph(a, url)
+            val v = o.getJSONArray("value")
+            for (i in 0 until v.length()) v.getJSONObject(i).let { out += Entry(it.getString("name"), it.has("folder"), it.optLong("size")) }
+            url = o.optString("@odata.nextLink")
+        }
+        return out
+    }
+
+    /** Přímá adresa souboru: platí omezenou dobu, u pCloudu jen pro síť, ze které byla vyžádaná. */
+    fun link(a: CloudAcc, rel: String): String =
+        if (a.type == "pcloud") pcloud(a, secret(a), "getfilelink", "path" to "/" + full(rel)).let {
+            a.base.substringBefore("://") + "://" + it.getJSONArray("hosts").getString(0) + it.getString("path")
+        } else graph(a, item(rel)).optString("@microsoft.graph.downloadUrl").ifEmpty { throw CloudMissing() }
+
+    fun read(a: CloudAcc, rel: String): ByteArray =
+        http.newCall(Request.Builder().url(link(a, rel)).build()).execute().use {
+            if (!it.isSuccessful) throw CloudError("${a.name} odpověděl chybou ${it.code}")
+            it.body!!.bytes()
+        }
+
+    fun write(a: CloudAcc, rel: String, data: ByteArray) {
+        try {
+            put(a, rel, data)
+        } catch (_: CloudMissing) {              // složka ještě není
+            mkdirs(a, rel.substringBeforeLast('/', ""))
+            put(a, rel, data)
+        }
+    }
+
+    private fun put(a: CloudAcc, rel: String, data: ByteArray) {
+        if (a.type == "pcloud") {
+            val name = rel.substringAfterLast('/')
+            val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("access_token", secret(a))
+                .addFormDataPart("path", "/" + full(rel.substringBeforeLast('/', ""))).addFormDataPart("filename", name)
+                .addFormDataPart("nopartial", "1").addFormDataPart("file", name, data.toRequestBody(BIN)).build()
+            // cesta a název i v adrese: pCloud je potřebuje znát dřív, než začne číst obsah
+            val u = Uri.parse("${a.base}/uploadfile").buildUpon().appendQueryParameter("path", "/" + full(rel.substringBeforeLast('/', "")))
+                .appendQueryParameter("filename", name).appendQueryParameter("nopartial", "1").build().toString()
+            http.newCall(Request.Builder().url(u).post(form).build()).execute().use { result(a, JSONObject(it.body!!.string())) }
+        } else {
+            graphCall(a) { it.url(item(rel) + "/content").put(data.toRequestBody(BIN)) }.close()
+        }
+    }
+
+    fun mkdirs(a: CloudAcc, rel: String) {
+        var at = ""
+        for (part in full(rel).split('/').filter { it.isNotEmpty() }) {
+            if (a.type == "pcloud") {
+                at += "/$part"
+                pcloud(a, secret(a), "createfolderifnotexists", "path" to at)
+            } else {
+                val url = if (at.isEmpty()) "$APPROOT/children" else "$APPROOT:/${enc(at)}:/children"
+                val body = JSONObject().put("name", part).put("folder", JSONObject()).put("@microsoft.graph.conflictBehavior", "fail")
+                try { graphCall(a) { it.url(url).post(body.toString().toRequestBody(JSON)) }.close() }
+                catch (e: CloudError) { if (e.message?.contains("409") != true) throw e }        // 409 = už existuje
+                at = if (at.isEmpty()) part else "$at/$part"
+            }
+        }
+    }
+
+    fun delete(a: CloudAcc, rel: String, dir: Boolean = false) {
+        try {
+            if (a.type == "pcloud") pcloud(a, secret(a), if (dir) "deletefolderrecursive" else "deletefile", "path" to "/" + full(rel))
+            else graphCall(a) { it.url(item(rel).removeSuffix(":")).delete() }.close()
+        } catch (_: CloudMissing) {}
+    }
+
+    // ---------------------------------------------------------------- pCloud
+    private fun result(a: CloudAcc, o: JSONObject): JSONObject? = when (val r = o.optInt("result", -1)) {
+        0 -> o
+        1000, 2000, 2094, 2095 -> throw CloudAuth(a.name)
+        2002, 2005, 2009 -> throw CloudMissing()
+        2008 -> throw CloudError("V pCloudu není místo")
+        4000, 5000, 5001 -> null
+        else -> throw CloudError("pCloud odpověděl chybou $r")
+    }
+
+    private fun pcloud(a: CloudAcc, token: String, method: String, vararg q: Pair<String, String>): JSONObject {
+        for (n in 0..3) {
+            val b = FormBody.Builder().add("access_token", token)
+            q.forEach { (k, v) -> b.add(k, v) }
+            val o = http.newCall(Request.Builder().url("${a.base}/$method").post(b.build()).build()).execute().use {
+                if (!it.isSuccessful) throw CloudError("pCloud odpověděl chybou ${it.code}")
+                JSONObject(it.body!!.string())
+            }
+            result(a, o)?.let { return it }
+            if (n < 3) Thread.sleep(1500L shl n)
+        }
+        throw CloudError("pCloud je přetížený")
+    }
+
+    // ---------------------------------------------------------------- OneDrive
+    private fun item(rel: String) = "$APPROOT:/${enc(full(rel))}:"
+
+    private fun token(form: Map<String, String>): JSONObject {
+        val b = FormBody.Builder()
+        form.forEach { (k, v) -> b.add(k, v) }
+        http.newCall(Request.Builder().url("$AUTHORITY/token").post(b.build()).build()).execute().use { x ->
+            val o = runCatching { JSONObject(x.body!!.string()) }.getOrDefault(JSONObject())
+            if (x.isSuccessful) return o
+            if (o.optString("error") in setOf("invalid_grant", "interaction_required")) throw CloudAuth("OneDrive")
+            throw CloudError(o.optString("error_description").lineSequence().first().ifEmpty { "Microsoft odpověděl chybou ${x.code}" })
+        }
+    }
+
+    private fun keep(a: CloudAcc, t: JSONObject) {
+        t.optString("refresh_token").takeIf { it.isNotEmpty() }?.let { prefs.edit().putString("secret_${a.id}", it).apply() }
+        access[a.id] = t.getString("access_token") to System.currentTimeMillis() + (t.optLong("expires_in", 3600) - 120) * 1000
+    }
+
+    @Synchronized
+    private fun bearer(a: CloudAcc): String {
+        access[a.id]?.let { if (System.currentTimeMillis() < it.second) return it.first }
+        keep(a, token(mapOf("client_id" to ONE_ID, "grant_type" to "refresh_token", "refresh_token" to secret(a), "scope" to SCOPES)))
+        return access.getValue(a.id).first
+    }
+
+    private fun graphCall(a: CloudAcc, build: (Request.Builder) -> Request.Builder): Response {
+        for (n in 0..3) {
+            val x = http.newCall(build(Request.Builder()).header("Authorization", "Bearer " + bearer(a)).build()).execute()
+            if (x.isSuccessful) return x
+            val code = x.code
+            val after = x.header("Retry-After")?.toLongOrNull() ?: 2L
+            x.close()
+            when {
+                code == 401 && n == 0 -> access.remove(a.id)
+                (code == 429 || code == 503) && n < 3 -> Thread.sleep(minOf(20L, after) * 1000)
+                code == 401 || code == 403 -> throw CloudAuth(a.name)
+                code == 404 -> throw CloudMissing()
+                code == 507 -> throw CloudError("Na OneDrivu není místo")
+                else -> throw CloudError("OneDrive odpověděl chybou $code")
+            }
+        }
+        throw CloudError("OneDrive je přetížený")
+    }
+
+    private fun graph(a: CloudAcc, url: String): JSONObject = graphCall(a) { it.url(url) }.use { JSONObject(it.body!!.string()) }
+}
+
+/**
+ * Úložiště databáze Kinosálu: složka na NASu, nebo cloud. Cloud se zapisuje jako zdroj s „hostem“ cloud:<účet>,
+ * takže NasSync i Nas pracují s oběma stejně.
+ */
+object DbIo {
+    fun acc(t: SmbSource): CloudAcc? = t.host.takeIf { it.startsWith("cloud:") }?.let {
+        Clouds.get(it.removePrefix("cloud:")) ?: throw CloudError("Účet s databází už není přihlášený")
+    }
+
+    fun isCloud(t: SmbSource?) = t?.host?.startsWith("cloud:") == true
+    fun source(a: CloudAcc) = SmbSource("sync", a.name, "cloud:${a.id}", "cloud")
+    private fun p(t: SmbSource, rel: String) = listOf(t.path.trim('/'), rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+
+    fun missing(e: Throwable) = e is CloudMissing || (e.message ?: "").let {
+        it.contains("NOT_FOUND", true) || it.contains("0xc0000034", true) || it.contains("0xc000003a", true)
+    }
+
+    /** Výpadek spojení (ne chybějící soubor). */
+    fun offline(e: Throwable) = !missing(e) && (e is IOException && e !is CloudError || e is CloudAuth || SmbPool.isConnectionError(e))
+
+    fun list(t: SmbSource, rel: String): List<SmbPool.Entry> {
+        val a = acc(t) ?: return SmbPool.list(t, rel)
+        return Clouds.list(a, p(t, rel)).map { SmbPool.Entry(it.name, it.isDir, it.size, 0) }
+    }
+
+    fun read(t: SmbSource, rel: String): ByteArray {
+        val a = acc(t) ?: return SmbPool.openRead(t, rel).use { f -> f.inputStream.readBytes() }
+        return Clouds.read(a, p(t, rel))
+    }
+
+    fun write(t: SmbSource, rel: String, data: ByteArray) {
+        val a = acc(t)
+        if (a != null) { Clouds.write(a, p(t, rel), data); return }
+        SmbPool.share(t).openFile(SmbPool.fullPath(t, rel),
+            java.util.EnumSet.of(com.hierynomus.msdtyp.AccessMask.GENERIC_WRITE, com.hierynomus.msdtyp.AccessMask.GENERIC_READ), null,
+            com.hierynomus.mssmb2.SMB2ShareAccess.ALL, com.hierynomus.mssmb2.SMB2CreateDisposition.FILE_OVERWRITE_IF, null).use { f ->
+            f.outputStream.use { it.write(data) }
+        }
+    }
+
+    fun mkdirs(t: SmbSource, rel: String) {
+        val a = acc(t)
+        if (a != null) { Clouds.mkdirs(a, p(t, rel)); return }
+        val sh = SmbPool.share(t)
+        var cur = ""
+        for (part in SmbPool.fullPath(t, rel).split('\\').filter { it.isNotEmpty() }) {
+            cur = if (cur.isEmpty()) part else "$cur\\$part"
+            try { if (!sh.folderExists(cur)) sh.mkdir(cur) } catch (_: Exception) {}
+        }
+    }
+}

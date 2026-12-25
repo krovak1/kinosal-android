@@ -185,7 +185,7 @@ fun MovieDetail(vm: AppVM, mediaId: Long) {
                 }
                 OutlinedButton(onClick = { edit = true }) { Icon(Icons.Default.Edit, null); Text("Upravit") }
                 OutlinedButton(onClick = { fix = true }) { Text("Opravit shodu") }
-                store_m(vm, sel)?.let { f -> DownloadButton(vm, f) }
+                store_m(vm, sel)?.let { f -> DownloadButton(vm, f); CloudButton(vm, f) }
                 IconButton(onClick = { vm.refreshMeta(Screen.Movie(mediaId)) }) { Icon(Icons.Default.Refresh, "Znovu stáhnout metadata", tint = Dim) }
             }
         }
@@ -261,6 +261,7 @@ fun SeriesDetail(vm: AppVM, showKey: String) {
                         Icon(Icons.Default.PlayArrow, null)
                         Text((if (pos > 0) "Pokračovat " else "Přehrát ") + episodeCode(next))
                     }
+                    CloudButton(vm, next)
                 }
                 val allW = eps.isNotEmpty() && eps.all { prog[it.id]?.watched == true }
                 OutlinedButton(onClick = { vm.setWatched(eps.map { it.id }, !allW) }) { Text(if (allW) "✓ Vše zhlédnuto" else "○ Vše zhlédnuto") }
@@ -316,6 +317,7 @@ fun SeriesDetail(vm: AppVM, showKey: String) {
                         vm.isDownloaded(e) -> MenuRow("🗑  Smazat stažený díl z telefonu") { vm.deleteDownload(e); menuFor = null }
                         else -> MenuRow("⬇  Stáhnout do telefonu") { vm.download(e); menuFor = null }
                     }
+                    if (vm.away.accounts.isNotEmpty()) MenuRow("☁  Připravit v cloudu") { menuFor = null; vm.away.show(e, null, prepare = true) }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     Sect("Celý seriál")
                     MenuRow("✎  Upravit metadata seriálu…") { editShow = true; menuFor = null }
@@ -513,4 +515,10 @@ fun DownloadButton(vm: AppVM, m: MediaFile) {
         vm.isDownloaded(m) -> OutlinedButton(onClick = { vm.deleteDownload(m) }) { Text("✓ V telefonu (smazat)") }
         else -> OutlinedButton(onClick = { vm.download(m) }) { Text("⬇ Stáhnout") }
     }
+}
+
+/** Poslat video předem do cloudu (na cestu); jen když je přihlášený pCloud nebo OneDrive. */
+@Composable
+fun CloudButton(vm: AppVM, m: MediaFile) {
+    if (vm.away.accounts.isNotEmpty()) OutlinedButton(onClick = { vm.away.show(m, null, prepare = true) }) { Text("☁ Do cloudu") }
 }

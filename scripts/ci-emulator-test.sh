@@ -260,6 +260,64 @@ python3 scripts/ci_ui.py texts "shots/13d-tablet-hraje.xml" | grep -q "Pelisky" 
 P=$(python3 scripts/ci_img.py "shots/13d-tablet-hraje.png" top 2>/dev/null || echo 0); note "Tablet: obraz" "barevná plocha nahoře $P %"
 adb shell wm size reset; adb shell wm density reset; adb shell settings put system user_rotation 0
 
+# 14) mimo domov: Samba není vidět → požadavek na server přes (simulovaný) pCloud → stream, výpadek signálu, oznámení
+adb shell am force-stop $PKG
+sudo systemctl stop smbd || sudo pkill smbd; sleep 1
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+PORT=$(cat /tmp/cloud_port)
+cat > /tmp/kc.xml <<XML
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="accounts">[{"id":"p1","type":"pcloud","user":"test@example.com","base":"http://10.0.2.2:$PORT"}]</string>
+    <string name="secret_p1">T</string>
+</map>
+XML
+adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal_cloud.xml'" < /tmp/kc.xml
+adb shell "run-as $PKG cat shared_prefs/kinosal.xml" | tr -d '\r' > /tmp/k.xml
+python3 - <<'PY'
+import re
+s = open("/tmp/k.xml", encoding="utf-8").read()
+s = re.sub(r'\s*<string name="sync_loc">.*?</string>', "", s, flags=re.S)
+loc = '{"id":"sync","name":"pCloud","host":"cloud:p1","share":"cloud"}'.replace('"', "&quot;")
+s = s.replace("</map>", '    <string name="sync_loc">%s</string>\n</map>' % loc)
+open("/tmp/k.xml", "w", encoding="utf-8").write(s)
+PY
+adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal.xml'" < /tmp/k.xml
+adb logcat -c
+adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 10; crashcheck "start mimo domov"; ui "15-start"
+tap "Filmy" "15-start" && sleep 3; ui "15a"
+tap "Matrix" "15a" && sleep 3; ui "15b-detail"
+python3 scripts/ci_ui.py texts shots/15b-detail.xml | grep -q "Pokračovat od" && tap "Pokračovat od" "15b-detail" || tap "Přehrát" "15b-detail"; sleep 6; ui "15c-okno"; crashcheck "okno mimo domov"
+note "Mimo domov: okno" "$(python3 scripts/ci_ui.py texts shots/15c-okno.xml | cut -c1-300)"
+tap "Nahrát do pCloudu" "15c-okno" || fail "Mimo domov" "okno nenabízí nahrání do cloudu"
+OK=0
+for i in $(seq 1 20); do
+    sleep 3; ui "15d-prubeh"
+    python3 scripts/ci_ui.py texts "shots/15d-prubeh.xml" | grep -q "Připraveno k přehrání" && { OK=1; break; }
+done
+if [ "$OK" = 1 ]; then tap "▶  Přehrát" "15d-prubeh"; else fail "Mimo domov" "video se nepřipravilo: $(tail -5 /tmp/cloud.log | cut -c1-400)"; fi
+sleep 12; crashcheck "přehrávání z cloudu"; playcheck "15e-z-cloudu"; imgcheck "15f-obraz-z-cloudu" top 15
+# výpadek signálu 35 s a jiná síť (staré adresy videa přestanou platit)
+touch /tmp/cloud_down; sleep 35; rm -f /tmp/cloud_down; sleep 16
+showctl "15g-po-vypadku"; T1=$(python3 scripts/ci_ui.py texts shots/15g-po-vypadku.xml | grep -oE '[0-9]+:[0-9]{2}' | head -1)
+sleep 6; showctl "15h-po-vypadku"; T2=$(python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -oE '[0-9]+:[0-9]{2}' | head -1)
+python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -q "Chyba přehrávání" && fail "Výpadek signálu" "přehrávač skončil chybou"
+{ [ -n "$T2" ] && [ "$T1" != "$T2" ]; } && note "Výpadek signálu" "navázalo: $T1 → $T2" || fail "Výpadek signálu" "čas neběží ($T1 → $T2)"
+note "Log: cloud" "$(adb logcat -d -s KinosalVLC:I | tail -12 | cut -c1-160 | tr '\n' ' ')"
+# příprava předem, aplikace na pozadí → oznámení „Připraveno“
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "16"
+tap "Filmy" "16" && sleep 3; ui "16a"; tap "Pel" "16a" && sleep 3; ui "16b"
+tap "Do cloudu" "16b" && sleep 4; ui "16c"; tap "Nahrát do pCloudu" "16c"; sleep 2; ui "16d"
+adb shell input keyevent KEYCODE_HOME; sleep 25
+N=$(adb shell dumpsys notification --noredact | tr -d '\r')
+if echo "$N" | grep -q "Připraveno. Klepnutím"; then note "Oznámení" "Připraveno – ok"; else
+    fail "Oznámení" "nepřišlo; $(echo "$N" | grep -A3 "$PKG" | grep -E 'text|channel' | head -5 | tr '\n' ' ')"
+    note "Log WorkManager" "$(adb logcat -d | grep -E 'WM-|AwayWorker' | tail -12 | cut -c1-200)"
+fi
+crashcheck "oznámení"
+grep -q "databáze: .*android-" /tmp/cloud.log && note "Databáze v cloudu" "$(grep 'databáze:' /tmp/cloud.log | tail -1)" || fail "Databáze v cloudu" "telefon do ní nezapsal"
+note "Server" "$(grep -E '^(ready|error|chyba|signál)' /tmp/cloud.log | cut -c1-220 | tail -8)"
+
 CR=$(adb shell run-as $PKG cat files/crash.txt 2>/dev/null)
 [ -n "$CR" ] && fail "crash.txt" "$CR"
 LIB=$(adb shell run-as $PKG ls -la files 2>/dev/null)

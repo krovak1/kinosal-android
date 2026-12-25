@@ -171,7 +171,9 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 }
             }
 
-            Sect("Databáze sledování na NASu (společná s PC)")
+            AwaySettings(vm)
+
+            Sect("Databáze sledování (společná s PC)")
             var sync by remember { mutableStateOf(vm.store.syncProgress) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sdílet pokračování a zhlédnuté s PC verzí a dalšími zařízeními", modifier = Modifier.weight(1f))
@@ -180,13 +182,11 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
             var pickDb by remember { mutableStateOf(false) }
             val tgt = remember(vm.version, pickDb) { NasSync.target(vm.store) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Složka: ${NasSync.label(tgt)}", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { pickDb = true }) { Text(if (tgt == null) "Vybrat složku" else "Změnit") }
+                Text("Uloženo: ${NasSync.label(tgt)}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { pickDb = true }) { Text(if (tgt == null) "Vybrat" else "Změnit") }
             }
-            Text("Na všech zařízeních (PC, Android) vyberte stejnou složku.", fontSize = 12.sp, color = Dim)
-            if (pickDb) NetworkSheet(vm, onDismiss = { pickDb = false }, pickFolder = true) { s ->
-                vm.chooseSyncLocation(s); sync = true; pickDb = false
-            }
+            Text("Na všech zařízeních (PC, Android) vyberte totéž místo.", fontSize = 12.sp, color = Dim)
+            if (pickDb) DbPicker(vm, onDismiss = { pickDb = false }, onPicked = { sync = true })
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }

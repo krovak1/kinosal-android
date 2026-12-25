@@ -17,6 +17,7 @@ import java.util.UUID
 class Store(context: Context) {
     private val dir: File = context.filesDir
     private val metaDir = File(dir, "meta").apply { mkdirs() }
+    init { Clouds.init(context) }
     val prefs: SharedPreferences = context.getSharedPreferences("kinosal", Context.MODE_PRIVATE)
     private val lock = Any()
 

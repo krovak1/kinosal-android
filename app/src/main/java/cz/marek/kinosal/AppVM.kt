@@ -95,6 +95,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
     private val bg: CoroutineScope get() = CoroutineScope(viewModelScope.coroutineContext + guard)
 
+    /** Přehrávání mimo domov přes pCloud / OneDrive. */
+    val away = AwayVM(this) { bg }
+    fun describeCloud(e: Throwable): String = when (e) {
+        is CloudError -> e.message.orEmpty()
+        is java.net.UnknownHostException, is java.net.ConnectException -> "Telefon teď není připojený k internetu."
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
     // přehrávač
     /** Přehrávač (jádro VLC); vytvoří se při prvním přehrání. */
     var player by mutableStateOf<VlcEngine?>(null)
@@ -281,7 +289,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             if (lib != null) ui {
                 if (lib.settings) {
                     themeMode = store.theme
-                    message = "Nastavení převzato ze společné databáze na NASu"
+                    message = "Nastavení převzato ze společné databáze"
                 }
                 when {
                     lib.sources -> scan()
@@ -703,24 +711,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 // přímé smb:// nešlo (přihlášení, starý server, výpadek) → stejný soubor přes místní server Kinosálu
                 val m = current ?: return
                 SmbStats.lastError = "Přímé smb:// selhalo – čtu přes Kinosál"
-                play(m.id, posMs + if (posMs > 0) 3000 else 0, viaProxy = true, recovering = true)
+                playNow(m.id, posMs + if (posMs > 0) 3000 else 0, viaProxy = true, recovering = true)
             }
             override fun onPrematureEnd(posMs: Long) {
+                if (cloud != null) { cloudWait(posMs); return }
                 val m = current ?: return
                 if (recoveries++ < 3) {
                     SmbStats.lastError = "Spojení přerušeno – navazuji (${recoveries}×)"
-                    play(m.id, posMs + 3000, viaProxy = true, recovering = true)
+                    playNow(m.id, posMs + 3000, viaProxy = true, recovering = true)
                 } else {
                     playError = "Přehrávání se přerušilo (spojení se serverem). Zkuste to znovu." +
                         (SmbStats.lastError?.let { "\n← Samba: $it" } ?: "")
                 }
             }
             override fun onError(msg: String) {
+                if (cloud != null && recoveries < 40) { cloudWait(player?.time ?: 0L); return }
                 val m = current
                 if (m != null && m.subs.isNotEmpty() && !retriedWithoutSubs) {
                     retriedWithoutSubs = true
                     message = "Titulky se nepodařilo načíst – přehrávám bez nich."
-                    play(m.id, player?.time ?: 0L, withSubs = false, viaProxy = true)
+                    playNow(m.id, player?.time ?: 0L, withSubs = false, viaProxy = true)
                     return
                 }
                 playError = msg + (SmbStats.lastError?.let { "\n← Samba: $it" } ?: "")
@@ -741,7 +751,48 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun durMs(): Long = player?.length ?: 0L
     fun seekTo(ms: Long) { player?.seekTo(ms) }
 
-    fun play(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true, viaProxy: Boolean = false, recovering: Boolean = false) {
+    /** Hraje se z cloudu (účet, stav hotového požadavku), jinak null. */
+    var cloud by mutableStateOf<Pair<CloudAcc, AwayStatus>?>(null)
+        private set
+    private var startJob: Job? = null
+    private var cloudJob: Job? = null
+
+    /** Stažené v telefonu → odtud; doma přímo ze serveru; mimo domov z cloudu. */
+    fun play(mediaId: Long, startMs: Long? = null) {
+        val m = store.media(mediaId) ?: return
+        val src = store.source(m.sourceId)
+        startJob?.cancel()
+        if (src == null || Downloads.file(store, m.sourceId, m.relPath) != null) { playNow(mediaId, startMs); return }
+        startJob = viewModelScope.launch(guard) {
+            if (withContext(Dispatchers.IO) { Away.reachable(src) }) playNow(mediaId, startMs)
+            else {
+                player?.let { if (it.isPlaying) pauseAndSave() }
+                away.show(m, startMs, prepare = false)
+            }
+        }
+    }
+
+    fun playCloud(m: MediaFile, startMs: Long?, a: CloudAcc, st: AwayStatus) {
+        playNow(m.id, startMs, cloud = a to st)
+        away.prefetch(m, a)
+    }
+
+    /** Vypadl signál: počkat a navázat od stejného místa. */
+    private fun cloudWait(posMs: Long) {
+        val m = current ?: return
+        val c = cloud ?: return
+        recoveries++
+        buffering = true
+        SmbStats.lastError = "Čekám na připojení…"
+        cloudJob?.cancel()
+        cloudJob = viewModelScope.launch(guard) {
+            delay(4000)
+            if (current?.id == m.id && cloud == c) playNow(m.id, posMs + if (posMs > 3000) 3000 else 0, recovering = true, cloud = c)
+        }
+    }
+
+    fun playNow(mediaId: Long, startMs: Long? = null, withSubs: Boolean = true, viaProxy: Boolean = false, recovering: Boolean = false,
+                cloud: Pair<CloudAcc, AwayStatus>? = null) {
         val m = store.media(mediaId) ?: return
         val src = store.source(m.sourceId)
         if (src == null) {
@@ -753,15 +804,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (withSubs) retriedWithoutSubs = false
         if (!recovering) recoveries = 0
         current = m
+        cloudJob?.cancel()
+        this.cloud = cloud
         playError = null
         val start = startMs ?: store.progress(m.id)?.let { if (it.inProgress) it.position else 0L } ?: 0L
-        val subs = if (!withSubs) emptyList() else m.subs.filter {
+        val subs = if (!withSubs) emptyList() else (cloud?.second?.subs ?: m.subs).filter {
             it.substringAfterLast('.').lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub")
         }
         if (!recovering) SmbStats.reset()
-        p.play(src, m.relPath, maxOf(0L, start - 3000), subs, viaProxy)
+        p.play(src, m.relPath, maxOf(0L, start - 3000), subs, viaProxy, cloud)
         // přímé smb:// se může „zaseknout“ (server neodpovídá na přihlášení) → po 20 s zkusit místní server
-        if (!viaProxy) {
+        if (!viaProxy && cloud == null) {
             watchdog?.cancel()
             val id = m.id
             val st = maxOf(0L, start - 3000)
@@ -770,7 +823,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val e = player
                 if (current?.id == id && e != null && e.direct && !e.started && playError == null) {
                     SmbStats.lastError = "Přímé smb:// neodpovídá – čtu přes Kinosál"
-                    play(id, st, withSubs, viaProxy = true)
+                    playNow(id, st, withSubs, viaProxy = true)
                 }
             }
         }
@@ -939,7 +992,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun retry() {
         val m = current ?: return
         val pos = player?.time ?: 0L
-        play(m.id, pos, viaProxy = player?.direct == false)
+        if (cloud != null) playNow(m.id, pos, cloud = cloud) else playNow(m.id, pos, viaProxy = player?.direct == false)
     }
 
     fun playNext() {
@@ -977,6 +1030,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun closePlayer() {
+        startJob?.cancel()
+        cloudJob?.cancel()
         countdownJob?.cancel()
         nextUp = null
         saveProgress()

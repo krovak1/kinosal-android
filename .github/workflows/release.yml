@@ -144,6 +144,12 @@ jobs:
           (echo heslo; echo heslo) | sudo smbpasswd -s -a marek
           sudo systemctl restart smbd || sudo smbd -D
           sleep 2; smbclient -L 127.0.0.1 -U marek%heslo | head -5 || true
+      - name: Simulovaný pCloud a server Kinosálu (PC verze)
+        run: |
+          git clone -q --depth 1 https://github.com/krovak1/kinosal /tmp/kinosal
+          python3 -c "import requests" 2>/dev/null || pip3 install --break-system-packages -q requests
+          nohup python3 scripts/ci_cloud.py /tmp/kinosal /srv/video > /tmp/cloud.log 2>&1 &
+          sleep 3; cat /tmp/cloud.log; test -s /tmp/cloud_port
       - name: Sestavení (debug)
         run: |
           echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties

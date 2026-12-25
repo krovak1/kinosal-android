@@ -24,8 +24,8 @@ android {
         applicationId = "cz.marek.kinosal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "2.5.0"
+        versionCode = 29
+        versionName = "2.6.0"
     }
 
     // VLC má nativní knihovny pro každý procesor → menší APK pro konkrétní procesor + univerzální pro jistotu
@@ -107,6 +107,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource:1.5.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")       // hlídání nahrávání do cloudu na pozadí
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Samba (SMB2/3): smbj čte soubory, jcifs-ng vypisuje sdílení na serveru.

@@ -1,5 +1,15 @@
 # Změny
 
+## 2.6.0
+- **Přehrávání mimo domov přes pCloud nebo OneDrive**: doma na wifi hraje telefon přímo ze serveru jako dosud. Když server
+  není vidět (data, cizí wifi), nabídne nahrání do cloudu – počítač doma s Kinosálem 2.7 v roli **Server** video nahraje
+  a telefon ho odtud přehraje jako stream, nic se nestahuje
+- Průběh nahrávání v aplikaci i v oznámení, nakonec upozornění **Připraveno** (klepnutím se spustí)
+- **☁ Do cloudu** v detailu: připravit film nebo díl předem na cestu; u seriálů se další díl chystá sám
+- Výpadek signálu nebo přechod mezi wifi a daty: přehrávání počká a naváže od stejného místa
+- Nastavení → Mimo domov: přihlášení, přehled videí v cloudu a mazání; po 14 dnech je maže server sám
+- **Databáze sledování i v pCloudu nebo na OneDrivu**, takže se rozkoukané slaďuje i mimo domov
+
 ## 2.5.0
 - **Společná databáze knihovny na NASu** (PC ↔ Android ↔ další zařízení), ve složce zvolené pro databázi sledování:
   - **rozpoznané filmy a seriály** včetně ručních oprav – co se rozpoznalo na jednom zařízení, druhé převezme bez hledání
