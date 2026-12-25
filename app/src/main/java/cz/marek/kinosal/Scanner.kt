@@ -91,6 +91,18 @@ class Scanner(
     }
 
     // ============================================================ 2) rozpoznání
+    private var remote: Map<String, Nas.Match>? = null
+
+    private fun remoteMatch(m: MediaFile): Nas.Match? {
+        if (remote == null) remote = try {
+            if (Nas.enabled) Nas.readAllMatches(NasSync.deviceId(store)) else emptyMap()
+        } catch (e: Exception) { emptyMap() }
+        val r = remote ?: return null
+        if (r.isEmpty()) return null
+        val s = store.source(m.sourceId) ?: return null
+        return r[Nas.sharePath(s, m.relPath)]
+    }
+
     private fun search(kind: String, title: String, year: Int?): Tmdb.SearchHit? {
         val k = "$kind|${NameParser.normalize(title)}|$year"
         if (!searchCache.containsKey(k)) {
@@ -298,7 +310,16 @@ class Scanner(
             if (i % 5 == 0 || i == rows.size - 1) progress("Rozpoznávám (${i + 1}/${rows.size}): ${p.title}")
             var tmdbId: Int? = null
             var state = "new"
-            if (tmdbOk) {
+            val rm = remoteMatch(r)
+            if (rm != null) {
+                // už rozpoznané na jiném zařízení (společná databáze na NASu) – bez hledání
+                val k = rm.k.split(':')
+                tmdbId = k[1].toIntOrNull()
+                state = if (rm.manual) "manual" else "matched"
+                p = if (k[0] == "tv" && k.size == 4) p.copy(kind = "episode", season = k[2].toIntOrNull(), episode = k[3].toIntOrNull())
+                else p.copy(kind = "movie", season = null, episode = null)
+                try { tmdbId?.let { ensureMeta(if (p.kind == "movie") "movie" else "tv", it) } } catch (_: Exception) {}
+            } else if (tmdbOk) {
                 try {
                     var hit = search(if (p.kind == "movie") "movie" else "tv", p.title, p.year)
                     if (hit == null && p.kind == "movie") {
@@ -406,6 +427,8 @@ class Scanner(
     }
 
     fun run(forceMeta: Boolean = false) {
+        Nas.configure(store)
+        tmdb.refresh = forceMeta
         scanSources()
         reclassify()
         retryFailed()

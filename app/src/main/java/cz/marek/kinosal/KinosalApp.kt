@@ -21,6 +21,7 @@ class KinosalApp : Application(), coil.ImageLoaderFactory {
             coil.disk.DiskCache.Builder().directory(cacheDir.resolve("obrazky")).maxSizeBytes(500L * 1024 * 1024).build()
         }
         .respectCacheHeaders(false)
+        .components { add(NasImageInterceptor(this@KinosalApp)) }
         .crossfade(true)
         .build()
 
@@ -61,5 +62,44 @@ class KinosalApp : Application(), coil.ImageLoaderFactory {
         } catch (_: Throwable) {
             null
         }
+    }
+}
+
+
+/**
+ * Plakáty a fotky z TMDB přes společnou databázi na NASu (kinosal-sync/img/…, stejné jako PC):
+ * co už stáhlo jiné zařízení, se vezme z NASu; co se stáhne z TMDB, uloží se tam pro ostatní.
+ */
+class NasImageInterceptor(private val ctx: android.content.Context) : coil.intercept.Interceptor {
+    override suspend fun intercept(chain: coil.intercept.Interceptor.Chain): coil.request.ImageResult {
+        val req = chain.request
+        val url = req.data as? String ?: return chain.proceed(req)
+        val prefix = "https://image.tmdb.org/t/p/"
+        if (!url.startsWith(prefix) || !Nas.enabled) return chain.proceed(req)
+        val rel = Nas.imgRel(url.removePrefix(prefix)) ?: return chain.proceed(req)
+        val loader = coil.Coil.imageLoader(ctx)
+        val inCoil = loader.diskCache?.openSnapshot(url)?.use { true } ?: false
+        if (!inCoil) {
+            val local = File(ctx.cacheDir, "nas-img/" + rel.replace('/', '_'))
+            if (!local.exists()) {
+                val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Nas.readBytes(rel) }
+                if (b != null && b.isNotEmpty()) {
+                    local.parentFile?.mkdirs()
+                    local.writeBytes(b)
+                }
+            }
+            if (local.exists() && local.length() > 0)
+                return chain.proceed(req.newBuilder().data(local).memoryCacheKey(url).build())
+        }
+        val res = chain.proceed(req)
+        if (res is coil.request.SuccessResult && !inCoil && res.dataSource == coil.decode.DataSource.NETWORK) {
+            Nas.later {
+                loader.diskCache?.openSnapshot(url)?.use { snap ->
+                    val f = snap.data.toFile()
+                    if (f.length() > 0) Nas.writeBytes(rel, f.readBytes())
+                }
+            }
+        }
+        return res
     }
 }

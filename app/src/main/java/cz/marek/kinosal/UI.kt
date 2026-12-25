@@ -535,6 +535,13 @@ private fun Welcome(vm: AppVM, onAddSource: () -> Unit, onSettings: () -> Unit) 
             Button(onClick = onAddSource) { Text("Přidat Samba zdroj") }
             TextButton(onClick = onSettings) { Text("Nastavení") }
         }
+        var restore by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { restore = true }) { Text("⟲  Obnovit z databáze na NASu") }
+        Text("Máte Kinosál na PC nebo jiném zařízení? Vyberte stejnou složku s databází – převezme se nastavení, " +
+            "zdroje, rozpoznané filmy, metadata, obrázky i rozkoukané.", fontSize = 12.sp, color = Dim)
+        if (restore) NetworkSheet(vm, onDismiss = { restore = false }, pickFolder = true) { s ->
+            vm.chooseSyncLocation(s); restore = false
+        }
         // automaticky nalezené servery jako karty „Přidat“
         if (noSources) DiscoveredCards(vm) { addFrom = it }
     }

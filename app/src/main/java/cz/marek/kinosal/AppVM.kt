@@ -211,6 +211,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     init {
         Downloads.init(app)
+        Nas.configure(store)
         // metadata z disku do paměti na pozadí → první zobrazení knihovny se neseká
         bg.launch(Dispatchers.IO) {
             try { store.warmMeta() } catch (_: Exception) {}
@@ -258,6 +259,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun chooseSyncLocation(s: SmbSource) {
         NasSync.setTarget(store, s)
         store.syncProgress = true
+        store.putString("common_hash", null)      // nová složka → sloučit nastavení (u čisté instalace = obnovit)
+        store.putString("matches_hash", null)
+        Nas.configure(store)
         syncAsked()
         message = "Databáze sledování: ${NasSync.label(s)}"
         bump()
@@ -267,10 +271,24 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun syncNow(manual: Boolean = false) {
         if ((!store.syncProgress && !manual) || syncing) return
         if (NasSync.target(store) == null) { syncStatus = "Není vybraná složka pro databázi."; return }
+        Nas.configure(store)
         syncing = true
         bg.launch(Dispatchers.IO) {
             val r = try { NasSync.sync(store) } catch (e: Exception) { NasSync.Result(0, emptyList(), e.message ?: "chyba") }
+            // společná knihovna: nastavení, zdroje, rozpoznané soubory, metadata (Nas.kt)
+            val lib = if (r.error == null) try { LibSync.syncAll(store) } catch (e: Exception) { null } else null
             syncing = false
+            if (lib != null) ui {
+                if (lib.settings) {
+                    themeMode = store.theme
+                    message = "Nastavení převzato ze společné databáze na NASu"
+                }
+                when {
+                    lib.sources -> scan()
+                    lib.jobs.isNotEmpty() -> { bump(); lib.jobs.forEach { (k, id) -> fetchNow(k, id) } }
+                    lib.settings -> bump()
+                }
+            }
             ui {
                 val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale("cs", "CZ"))
                 val day = java.text.SimpleDateFormat("d.M. HH:mm", java.util.Locale("cs", "CZ"))

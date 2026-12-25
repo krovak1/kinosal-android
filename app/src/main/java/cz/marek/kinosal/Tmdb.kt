@@ -30,7 +30,18 @@ class Tmdb(key: String, private val language: String = "cs-CZ", private val fall
             if (path.isNullOrBlank()) null else "https://image.tmdb.org/t/p/$size$path"
     }
 
+    /** true = nebrat uložené odpovědi z NASu („Znovu stáhnout metadata“). */
+    @Volatile var refresh = false
+
     private fun get(path: String, params: Map<String, String> = emptyMap()): JSONObject? {
+        val shared = Nas.cacheable(path)
+        if (shared && !refresh) Nas.tmdbGet(path, params)?.let { return it }   // společná databáze na NASu
+        val d = getNet(path, params)
+        if (shared && d != null) Nas.tmdbPut(path, params, JSONObject(d.toString()))
+        return d
+    }
+
+    private fun getNet(path: String, params: Map<String, String>): JSONObject? {
         if (!ok) throw TmdbException("Chybí TMDB klíč (Nastavení → TMDB)")
         val b = "$API$path".toHttpUrl().newBuilder()
         params.forEach { (k, v) -> b.addQueryParameter(k, v) }
