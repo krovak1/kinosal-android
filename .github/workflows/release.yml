@@ -38,13 +38,23 @@ jobs:
           KS_B64: ${{ secrets.KINOSAL_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.KINOSAL_KEYSTORE_PASS }}
         run: |
-          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kinosal-release.jks"
-            echo "KINOSAL_KEYSTORE=$RUNNER_TEMP/kinosal-release.jks" >> "$GITHUB_ENV"
+          K="$RUNNER_TEMP/ks"; mkdir -p "$K"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$K/blob" 2>/dev/null || true
+            # nový formát: jeden tajný údaj = tar.gz s klíčem i heslem; starý: holý .jks + KINOSAL_KEYSTORE_PASS
+            if tar xzf "$K/blob" -C "$K" 2>/dev/null && [ -f "$K/kinosal-release.jks" ] && [ -f "$K/pass.txt" ]; then
+              KS_PASS=$(tr -d '\r\n' < "$K/pass.txt")
+            else
+              mv "$K/blob" "$K/kinosal-release.jks"
+            fi
+          fi
+          if [ -s "$K/kinosal-release.jks" ] && [ -n "$KS_PASS" ]; then
+            echo "::add-mask::$KS_PASS"
+            echo "KINOSAL_KEYSTORE=$K/kinosal-release.jks" >> "$GITHUB_ENV"
             echo "KINOSAL_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
             echo "::notice title=Podpis::APK podepsané pevným klíčem (aktualizace bez odinstalace)"
           else
-            echo "::warning title=Podpis::Chybí tajemství KINOSAL_KEYSTORE_B64 / KINOSAL_KEYSTORE_PASS – APK jen s ladicím klíčem, aktualizace bude vyžadovat odinstalaci"
+            echo "::warning title=Podpis::Chybí podpisový klíč (tajemství KINOSAL_KEYSTORE_B64) – APK jen s ladicím klíčem, aktualizace bude vyžadovat odinstalaci"
           fi
       - name: Sestavení
         run: |
@@ -73,7 +83,13 @@ jobs:
         with:
           name: kinosal-apk
           path: dist/*.apk
-      - name: Vydání
+      - name: Kontrola podpisu
+        run: |
+          A=$(ls app/build/outputs/apk/release/*universal*.apk 2>/dev/null | head -1)
+          S=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          FP=$("$S" verify --print-certs "$A" 2>/dev/null | grep -m1 'SHA-256' | sed 's/.*: //')
+          DN=$("$S" verify --print-certs "$A" 2>/dev/null | grep -m1 'certificate DN' | sed 's/.*DN: //')
+          echo "::notice title=Certifikát APK::$DN | SHA-256 $FP"
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
