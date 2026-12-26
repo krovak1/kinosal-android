@@ -165,6 +165,7 @@ fun AwaySettings(vm: AppVM) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(n, fontWeight = FontWeight.Bold)
+                if (t == "pcloud" && a != null) Text("Složka: ${Clouds.folder(a)} (mění se na počítači)", fontSize = 12.sp, color = Dim)
                 Text(a?.user?.ifEmpty { "přihlášeno" } ?: "nepřihlášeno", fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = { if (a != null) av.logout(a) else av.login(t) }, enabled = av.loggingIn == null) {

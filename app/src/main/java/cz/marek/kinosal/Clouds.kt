@@ -84,7 +84,7 @@ object Clouds {
 
     fun remove(id: String) {
         store(all().filter { it.id != id })
-        prefs.edit().remove("secret_$id").apply()
+        prefs.edit().remove("secret_$id").remove("folder_$id").apply()
         access.remove(id)
     }
 
@@ -177,7 +177,11 @@ object Clouds {
             ?: if (q.getQueryParameter("locationid") == "2") "eapi.pcloud.com" else "api.pcloud.com"
         val a = CloudAcc(newId("pcloud"), "pcloud", "", "https://$host")
         val who = online(cancelled) { pcloud(a, token, "userinfo") }.optString("email")
-        return a.copy(user = who).also { save(it, token) }
+        return a.copy(user = who).also {
+            save(it, token)
+            // složka už může být přesunutá jinam než do výchozí
+            runCatching { scan(it, token) }.getOrNull()?.let { p -> prefs.edit().putString("folder_${a.id}", p).apply() }
+        }
     }
 
     private fun loginOne(open: (String) -> Unit, cancelled: () -> Boolean): CloudAcc {
@@ -207,15 +211,64 @@ object Clouds {
 
     // ---------------------------------------------------------------- společné
     private fun enc(rel: String) = Uri.encode(rel.trim('/'), "/")
-    private fun full(rel: String) = listOf(ROOT, rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+    private fun full(a: CloudAcc, rel: String) = listOf(folder(a), rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
 
-    fun list(a: CloudAcc, rel: String): List<Entry> {
+    // --- pCloud: složka Kinosálu se dá na PC přesunout (Nastavení → Mimo domov). Telefon ji najde podle podsložky „na-cestu“.
+    fun folder(a: CloudAcc): String = if (a.type == "pcloud") prefs.getString("folder_${a.id}", null) ?: ROOT else ROOT
+    @Volatile private var scanned = 0L
+
+    private fun exists(a: CloudAcc): Boolean = try {
+        pcloud(a, secret(a), "listfolder", "path" to "/" + folder(a), "nofiles" to "1"); true
+    } catch (_: CloudMissing) { false }
+
+    private fun scan(a: CloudAcc, token: String): String? {
+        val hits = ArrayList<String>()
+        fun walk(o: JSONObject, at: String) {
+            val v = o.optJSONArray("contents") ?: return
+            for (i in 0 until v.length()) {
+                val c = v.getJSONObject(i)
+                if (!c.optBoolean("isfolder")) continue
+                val n = c.getString("name")
+                if (n == "na-cestu" && at.isNotEmpty()) hits += at
+                walk(c, if (at.isEmpty()) n else "$at/$n")
+            }
+        }
+        fun tree(path: String, all: Boolean): JSONObject =
+            if (all) pcloud(a, token, "listfolder", "path" to path, "recursive" to "1", "nofiles" to "1").getJSONObject("metadata")
+            else pcloud(a, token, "listfolder", "path" to path, "nofiles" to "1").getJSONObject("metadata")
+        try { walk(tree("/", true), "") } catch (e: CloudAuth) { throw e } catch (_: CloudError) {
+            // celý kořen naráz pCloud někdy odmítne → po složkách
+            val v = tree("/", false).optJSONArray("contents") ?: JSONArray()
+            for (i in 0 until v.length()) v.getJSONObject(i).takeIf { it.optBoolean("isfolder") }?.getString("name")
+                ?.let { walk(tree("/$it", true), it) }
+        }
+        return hits.sortedWith(compareBy({ it == ROOT }, { it.count { c -> c == '/' } }, { it })).firstOrNull()
+    }
+
+    /** Složka na svém místě není → najít ji jinde; true = nalezena, operaci zopakovat. */
+    private fun moved(a: CloudAcc, force: Boolean = false): Boolean {
+        if (a.type != "pcloud" || exists(a)) return false
+        val now = System.currentTimeMillis()
+        if (!force && now - scanned < 300_000) return false
+        scanned = now
+        val p = scan(a, secret(a)) ?: return false
+        if (p == folder(a)) return false
+        prefs.edit().putString("folder_${a.id}", p).apply()
+        return true
+    }
+
+    private fun <T> rooted(a: CloudAcc, fn: () -> T): T =
+        try { fn() } catch (e: CloudMissing) { if (moved(a)) fn() else throw e }
+
+    fun list(a: CloudAcc, rel: String): List<Entry> = rooted(a) { listOnce(a, rel) }
+
+    private fun listOnce(a: CloudAcc, rel: String): List<Entry> {
         if (a.type == "pcloud") {
-            val v = pcloud(a, secret(a), "listfolder", "path" to "/" + full(rel)).getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
+            val v = pcloud(a, secret(a), "listfolder", "path" to "/" + full(a, rel)).getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
             return (0 until v.length()).map { v.getJSONObject(it) }.map { Entry(it.getString("name"), it.optBoolean("isfolder"), it.optLong("size")) }
         }
         val out = ArrayList<Entry>()
-        var url = item(rel) + "/children?\$top=200&\$select=name,size,folder"
+        var url = item(a, rel) + "/children?\$top=200&\$select=name,size,folder"
         while (url.isNotEmpty()) {
             val o = graph(a, url)
             val v = o.getJSONArray("value")
@@ -226,10 +279,12 @@ object Clouds {
     }
 
     /** Přímá adresa souboru: platí omezenou dobu, u pCloudu jen pro síť, ze které byla vyžádaná. */
-    fun link(a: CloudAcc, rel: String): String =
-        if (a.type == "pcloud") pcloud(a, secret(a), "getfilelink", "path" to "/" + full(rel)).let {
+    fun link(a: CloudAcc, rel: String): String = rooted(a) { linkOnce(a, rel) }
+
+    private fun linkOnce(a: CloudAcc, rel: String): String =
+        if (a.type == "pcloud") pcloud(a, secret(a), "getfilelink", "path" to "/" + full(a, rel)).let {
             a.base.substringBefore("://") + "://" + it.getJSONArray("hosts").getString(0) + it.getString("path")
-        } else graph(a, item(rel)).optString("@microsoft.graph.downloadUrl").ifEmpty { throw CloudMissing() }
+        } else graph(a, item(a, rel)).optString("@microsoft.graph.downloadUrl").ifEmpty { throw CloudMissing() }
 
     fun read(a: CloudAcc, rel: String): ByteArray =
         http.newCall(Request.Builder().url(link(a, rel)).build()).execute().use {
@@ -251,18 +306,19 @@ object Clouds {
             val name = rel.substringAfterLast('/')
             val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, data.toRequestBody(BIN)).build()
             // parametry v adrese (stejně jako PC verze): pCloud je potřebuje znát dřív, než začne číst obsah
-            val u = Uri.parse("${a.base}/uploadfile").buildUpon().appendQueryParameter("path", "/" + full(rel.substringBeforeLast('/', "")))
+            val u = Uri.parse("${a.base}/uploadfile").buildUpon().appendQueryParameter("path", "/" + full(a, rel.substringBeforeLast('/', "")))
                 .appendQueryParameter("filename", name).appendQueryParameter("nopartial", "1")
                 .appendQueryParameter("access_token", secret(a)).build().toString()
             http.newCall(Request.Builder().url(u).post(form).build()).execute().use { result(a, JSONObject(it.body!!.string())) }
         } else {
-            graphCall(a) { it.url(item(rel) + "/content").put(data.toRequestBody(BIN)) }.close()
+            graphCall(a) { it.url(item(a, rel) + "/content").put(data.toRequestBody(BIN)) }.close()
         }
     }
 
     fun mkdirs(a: CloudAcc, rel: String) {
+        if (a.type == "pcloud" && !exists(a) && !moved(a, force = true) && rel.trim('/') != "na-cestu") mkdirs(a, "na-cestu")
         var at = ""
-        for (part in full(rel).split('/').filter { it.isNotEmpty() }) {
+        for (part in full(a, rel).split('/').filter { it.isNotEmpty() }) {
             if (a.type == "pcloud") {
                 at += "/$part"
                 pcloud(a, secret(a), "createfolderifnotexists", "path" to at)
@@ -283,8 +339,8 @@ object Clouds {
 
     fun delete(a: CloudAcc, rel: String, dir: Boolean = false) {
         try {
-            if (a.type == "pcloud") pcloud(a, secret(a), if (dir) "deletefolderrecursive" else "deletefile", "path" to "/" + full(rel))
-            else graphCall(a) { it.url(item(rel).removeSuffix(":")).delete() }.close()
+            if (a.type == "pcloud") rooted(a) { pcloud(a, secret(a), if (dir) "deletefolderrecursive" else "deletefile", "path" to "/" + full(a, rel)) }
+            else graphCall(a) { it.url(item(a, rel).removeSuffix(":")).delete() }.close()
         } catch (_: CloudMissing) {}
     }
 
@@ -313,7 +369,7 @@ object Clouds {
     }
 
     // ---------------------------------------------------------------- OneDrive
-    private fun item(rel: String) = "$APPROOT:/${enc(full(rel))}:"
+    private fun item(a: CloudAcc, rel: String) = "$APPROOT:/${enc(full(a, rel))}:"
 
     private fun token(form: Map<String, String>): JSONObject {
         val b = FormBody.Builder()

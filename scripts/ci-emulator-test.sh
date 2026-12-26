@@ -305,6 +305,7 @@ python3 scripts/ci_ui.py texts shots/15h-po-vypadku.xml | grep -q "Chyba přehr�
 { [ -n "$T2" ] && [ "$T1" != "$T2" ]; } && note "Výpadek signálu" "navázalo: $T1 → $T2" || fail "Výpadek signálu" "čas neběží ($T1 → $T2)"
 note "Log: cloud" "$(adb logcat -d -s KinosalVLC:I | tail -12 | cut -c1-200 | tr '\n' ' ')"
 # příprava předem, aplikace na pozadí → oznámení „Připraveno“
+touch /tmp/cloud_move; sleep 6      # odteď je složka v pCloudu jinde, telefon o tom neví
 adb shell am force-stop $PKG; sleep 1
 adb shell "run-as $PKG cat shared_prefs/kinosal.xml" | tr -d '\r' | sed 's|</map>|    <string name="away_cloud">space</string>\n</map>|' > /tmp/k.xml
 adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal.xml'" < /tmp/k.xml
@@ -320,6 +321,7 @@ if echo "$N" | grep -q "Připraveno. Klepnutím"; then note "Oznámení" "Připr
 fi
 crashcheck "oznámení"
 grep -q "databáze: .*android-" /tmp/cloud.log && note "Databáze v cloudu" "$(grep 'databáze:' /tmp/cloud.log | tail -1)" || fail "Databáze v cloudu" "telefon do ní nezapsal"
+if grep -q "složka: Databáze/kinosál" /tmp/cloud.log && ! grep -q "vznikla znovu" /tmp/cloud.log; then note "Přesunutá složka" "telefon ji našel"; else fail "Přesunutá složka" "$(grep složka /tmp/cloud.log | sort | uniq -c | head -3)"; fi
 note "Server" "$(grep -E '^(ready|error|chyba|signál)' /tmp/cloud.log | cut -c1-220 | tail -8)"
 
 # 17) přihlášení k OneDrivu (simulovaný Microsoft): dlouhé přihlašování v prohlížeči, aplikace minutu a půl na pozadí

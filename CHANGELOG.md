@@ -1,5 +1,8 @@
 # Změny
 
+## 2.6.2
+- pCloud: když se složka Kinosálu na počítači přesune jinam (třeba do `Databáze/Kinosál`), telefon si ji najde sám
+
 ## 2.6.1
 - Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
   video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování

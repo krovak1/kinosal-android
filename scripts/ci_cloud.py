@@ -89,7 +89,12 @@ c, last = cloud.make(acc), None
 while True:
     if not F.down:
         try:
+            if os.path.exists("/tmp/cloud_move"):       # na PC někdo přesunul složku Kinosálu jinam
+                os.remove("/tmp/cloud_move")
+                print("složka:", c.move_root("Databáze/kinosál"), flush=True)
             srv.poll_once()
+            if acc.get("folder") and F.folder_by_path("/Kinosal") is not None:
+                print("složka: stará /Kinosal vznikla znovu", flush=True)
             db = sorted(n for n, d, *_ in c.list_dir("kinosal-sync") if not d)
             if db != last:
                 last = db
