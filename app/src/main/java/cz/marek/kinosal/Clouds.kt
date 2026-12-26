@@ -45,7 +45,9 @@ object Clouds {
     private val AUTHORITY get() = test ?: "https://login.microsoftonline.com/common/oauth2/v2.0"
     private val GRAPH get() = test ?: "https://graph.microsoft.com/v1.0"
     private val APPROOT get() = "$GRAPH/me/drive/special/approot"
-    private const val SCOPES = "Files.Read Files.ReadWrite.AppFolder offline_access"
+    private const val SCOPES_OLD = "Files.Read Files.ReadWrite.AppFolder offline_access"    // přihlášení do verze 2.6.2
+    private const val SCOPES = "Files.Read Files.ReadWrite Files.ReadWrite.AppFolder offline_access"   // zápis i do vybrané složky
+    private const val WHERE = "umisteni-kinosal.json"      // ve složce aplikace na OneDrivu: kde je složka Kinosálu
     private const val ROOT = "Kinosal"
     private const val PC_DEFAULT = "Databáze/Kinosál"
     private val JSON = "application/json".toMediaType()
@@ -85,7 +87,7 @@ object Clouds {
 
     fun remove(id: String) {
         store(all().filter { it.id != id })
-        prefs.edit().remove("secret_$id").remove("folder_$id").apply()
+        prefs.edit().remove("secret_$id").remove("folder_$id").remove("wide_$id").apply()
         access.remove(id)
     }
 
@@ -100,7 +102,8 @@ object Clouds {
     // ---------------------------------------------------------------- přihlášení v prohlížeči
     private const val B64 = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
     private fun random(n: Int) = Base64.encodeToString(ByteArray(n).also { SecureRandom().nextBytes(it) }, B64)
-    private fun newId(type: String) = type.first() + random(6).filter { it.isLetterOrDigit() }.lowercase()
+    /** Nové přihlášení k téže službě si nechá id, takže umístění databáze platí dál. */
+    private fun newId(type: String) = ofType(type)?.id ?: (type.first() + random(6).filter { it.isLetterOrDigit() }.lowercase())
 
     /** Počká na odpověď z prohlížeče na adrese localhost v tomto telefonu. [port] 0 = libovolný volný. */
     private fun listen(port: Int, service: String, cancelled: () -> Boolean, start: (String) -> Unit): Uri {
@@ -180,8 +183,9 @@ object Clouds {
         val who = online(cancelled) { pcloud(a, token, "userinfo") }.optString("email")
         return a.copy(user = who).also {
             save(it, token)
+            prefs.edit().remove("folder_${a.id}").apply()
             // složka už může být přesunutá jinam než do výchozí
-            runCatching { scan(it, token) }.getOrNull()?.let { p -> prefs.edit().putString("folder_${a.id}", p).apply() }
+            runCatching { scan(it, token) }.getOrNull()?.let { p -> setFolder(a, p) }
         }
     }
 
@@ -203,7 +207,9 @@ object Clouds {
             "code" to q.getQueryParameter("code").orEmpty(), "redirect_uri" to back, "code_verifier" to verifier, "scope" to SCOPES)) }
         val a = CloudAcc(newId("onedrive"), "onedrive", "", "")
         save(a, t.getString("refresh_token"))
+        prefs.edit().putBoolean("wide_${a.id}", true).remove("folder_${a.id}").apply()
         keep(a, t)
+        runCatching { scan(a, "") }.getOrNull()?.let { setFolder(a, it) }
         val who = runCatching {
             graph(a, "$GRAPH/me/drive?\$select=owner").getJSONObject("owner").getJSONObject("user").optString("displayName")
         }.getOrDefault("")
@@ -212,17 +218,28 @@ object Clouds {
 
     // ---------------------------------------------------------------- společné
     private fun enc(rel: String) = Uri.encode(rel.trim('/'), "/")
-    private fun full(a: CloudAcc, rel: String) = listOf(folder(a), rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
+    private fun full(a: CloudAcc, rel: String) = listOf(folder(a).ifEmpty { ROOT }, rel.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
 
-    // --- pCloud: složka Kinosálu se dá na PC přesunout (Nastavení → Mimo domov). Telefon ji najde podle podsložky „na-cestu“.
-    fun folder(a: CloudAcc): String = if (a.type == "pcloud") prefs.getString("folder_${a.id}", null) ?: ROOT else ROOT
+    // --- Složka Kinosálu je v každém cloudu jedna na všechno (databáze, metadata, videa na cestu) a dá se vybrat.
+    // Ostatní zařízení si ji po přesunu najdou sama: na pCloudu podle podsložky „na-cestu“, na OneDrivu podle souboru
+    // ve složce aplikace. OneDrive: "" = ve složce aplikace, jinak cesta od kořene.
+    fun folder(a: CloudAcc): String = prefs.getString("folder_${a.id}", null) ?: if (a.type == "pcloud") ROOT else ""
+    fun folderLabel(a: CloudAcc) = folder(a).ifEmpty { "Aplikace › … › $ROOT" }
+
+    /** OneDrive přihlášený starší verzí smí zapisovat jen do složky aplikace; pro vybranou složku je potřeba nové přihlášení. */
+    fun needsLogin(a: CloudAcc) = a.type == "onedrive" && !prefs.getBoolean("wide_${a.id}", false)
     @Volatile private var scanned = 0L
 
     private fun exists(a: CloudAcc): Boolean = try {
+        if (a.type == "onedrive") graph(a, item(a, "")) else
         pcloud(a, secret(a), "listfolder", "path" to "/" + folder(a), "nofiles" to "1"); true
     } catch (_: CloudMissing) { false }
 
     private fun scan(a: CloudAcc, token: String): String? {
+        if (a.type == "onedrive") return try {
+            val u = graph(a, "$APPROOT:/$WHERE:").getString("@microsoft.graph.downloadUrl")
+            http.newCall(Request.Builder().url(u).build()).execute().use { JSONObject(it.body!!.string()).optString("folder").ifEmpty { null } }
+        } catch (_: CloudMissing) { null }
         val hits = ArrayList<String>()
         fun walk(o: JSONObject, at: String) {
             val v = o.optJSONArray("contents") ?: return
@@ -248,27 +265,55 @@ object Clouds {
 
     /** Složka na svém místě není → najít ji jinde; true = nalezena, operaci zopakovat. */
     private fun moved(a: CloudAcc, force: Boolean = false): Boolean {
-        if (a.type != "pcloud" || exists(a)) return false
+        if (exists(a)) return false
         val now = System.currentTimeMillis()
         if (!force && now - scanned < 300_000) return false
         scanned = now
         val p = scan(a, secret(a)) ?: return false
         if (p == folder(a)) return false
-        prefs.edit().putString("folder_${a.id}", p).apply()
+        setFolder(a, p)
         return true
     }
 
     private fun setFolder(a: CloudAcc, p: String) = prefs.edit().putString("folder_${a.id}", p).apply()
 
-    /** Má už Kinosál v tomhle pCloudu svou složku? (najde i přesunutou) */
-    fun setUp(a: CloudAcc): Boolean = a.type != "pcloud" || exists(a) || moved(a, force = true)
+    /** Má už Kinosál v tomhle cloudu svou složku? (najde i přesunutou) */
+    fun setUp(a: CloudAcc): Boolean = exists(a) || moved(a, force = true)
+
+    private fun abs(path: String) = enc(path).let { if (it.isEmpty()) "$GRAPH/me/drive/root" else "$GRAPH/me/drive/root:/$it:" }
+
+    /** Obsah složky zadané od kořene cloudu. */
+    private fun ls(a: CloudAcc, path: String): List<Entry> {
+        if (a.type == "onedrive") return children(a, abs(path))
+        val v = pcloud(a, secret(a), "listfolder", "path" to "/" + path.trim('/')).getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
+        return (0 until v.length()).map { v.getJSONObject(it) }.map { Entry(it.getString("name"), it.optBoolean("isfolder"), it.optLong("size")) }
+    }
 
     /** Podsložky pro výběr složky. */
-    fun folders(a: CloudAcc, path: String): List<String> {
-        val v = pcloud(a, secret(a), "listfolder", "path" to "/" + path.trim('/'), "nofiles" to "1").getJSONObject("metadata").optJSONArray("contents")
-            ?: return emptyList()
-        return (0 until v.length()).map { v.getJSONObject(it) }.filter { it.optBoolean("isfolder") }.map { it.getString("name") }
-            .sortedBy { it.lowercase() }
+    fun folders(a: CloudAcc, path: String): List<String> = ls(a, path).filter { it.isDir }.map { it.name }.sortedBy { it.lowercase() }
+
+    private fun mk(a: CloudAcc, path: String) {
+        if (a.type == "pcloud") pcloud(a, secret(a), "createfolderifnotexists", "path" to "/$path")
+        else child(a, abs(path.substringBeforeLast('/', "")), path.substringAfterLast('/'))
+    }
+
+    /** OneDrive: založí podsložku, existující nevadí. */
+    private fun child(a: CloudAcc, parentUrl: String, name: String) {
+        val body = JSONObject().put("name", name).put("folder", JSONObject()).put("@microsoft.graph.conflictBehavior", "fail")
+        try { graphCall(a) { it.url("$parentUrl/children").post(body.toString().toRequestBody(JSON)) }.close() }
+        catch (e: CloudError) { if (e.message?.contains("409") != true) throw e }        // 409 = už existuje
+    }
+
+    private fun children(a: CloudAcc, itemUrl: String): List<Entry> {
+        val out = ArrayList<Entry>()
+        var url = "$itemUrl/children?\$top=200&\$select=name,size,folder"
+        while (url.isNotEmpty()) {
+            val o = graph(a, url)
+            val v = o.getJSONArray("value")
+            for (i in 0 until v.length()) v.getJSONObject(i).let { out += Entry(it.getString("name"), it.has("folder"), it.optLong("size")) }
+            url = o.optString("@odata.nextLink")
+        }
+        return out
     }
 
     private fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
@@ -278,27 +323,34 @@ object Clouds {
         if (plain(it.substringAfterLast('/')) == "kinosal") it else "$it/Kinosál".trim('/')
     }
 
-    /** Přesune složku Kinosálu i s obsahem (na pCloudu jedno přejmenování); ostatní zařízení si ji najdou sama. */
+    /** Přesune složku Kinosálu i s obsahem (v cloudu jen přejmenování); ostatní zařízení si ji najdou sama. */
     fun moveRoot(a: CloudAcc, path: String) {
-        val t = secret(a)
-        moved(a, force = true)
+        if (needsLogin(a)) throw CloudError("OneDrive potřebuje nové přihlášení, aby Kinosál směl zapisovat do vybrané složky.")
+        val here = setUp(a)
         val new = path.trim('/')
         val old = folder(a)
-        if (new.equals(old, ignoreCase = true) && exists(a)) return
-        if ("$new/".startsWith("$old/") && new != old) throw CloudError("Složku nejde přesunout do ní samotné.")
-        val inside = try {
-            pcloud(a, t, "listfolder", "path" to "/$new").getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
-        } catch (_: CloudMissing) { null }
-        val names = (0 until (inside?.length() ?: 0)).map { inside!!.getJSONObject(it).getString("name") }
-        if ("na-cestu" in names) throw CloudError("Ve složce $new už Kinosál jednou je.")
-        if (names.isNotEmpty()) throw CloudError("Složka $new není prázdná, vyberte jinou.")
-        var at = ""
-        for (part in new.split('/').dropLast(1)) { at += "/$part"; pcloud(a, t, "createfolderifnotexists", "path" to at) }
-        if (exists(a)) {
-            if (inside != null) pcloud(a, t, "deletefolder", "path" to "/$new")
-            pcloud(a, t, "renamefolder", "path" to "/$old", "topath" to "/$new")
-        } else pcloud(a, t, "createfolderifnotexists", "path" to "/$new")
-        pcloud(a, t, "createfolderifnotexists", "path" to "/$new/na-cestu")
+        if (new.equals(old, ignoreCase = true) && here) return
+        if (here && old.isNotEmpty() && "$new/".startsWith("$old/")) throw CloudError("Složku nejde přesunout do ní samotné.")
+        val names = try { ls(a, new).map { it.name } } catch (_: CloudMissing) { null }
+        if (names != null && "na-cestu" in names) throw CloudError("Ve složce $new už Kinosál jednou je.")
+        if (!names.isNullOrEmpty()) throw CloudError("Složka $new není prázdná, vyberte jinou.")
+        var up = ""
+        for (part in new.split('/').dropLast(1)) { up = "$up/$part".trim('/'); mk(a, up) }
+        if (here) {
+            if (a.type == "pcloud") {
+                if (names != null) pcloud(a, secret(a), "deletefolder", "path" to "/$new")
+                pcloud(a, secret(a), "renamefolder", "path" to "/$old", "topath" to "/$new")
+            } else {
+                if (names != null) graphCall(a) { it.url(abs(new)).delete() }.close()
+                val id = graph(a, item(a, "")).getString("id")
+                val body = JSONObject().put("name", new.substringAfterLast('/'))
+                    .put("parentReference", JSONObject().put("id", graph(a, abs(new.substringBeforeLast('/', ""))).getString("id")))
+                graphCall(a) { it.url("$GRAPH/me/drive/items/$id").patch(body.toString().toRequestBody(JSON)) }.close()
+            }
+        } else mk(a, new)
+        mk(a, "$new/na-cestu")
+        if (a.type == "onedrive")
+            graphCall(a) { it.url("$APPROOT:/$WHERE:/content").put(JSONObject().put("folder", new).toString().toRequestBody(JSON)) }.close()
         setFolder(a, new)
     }
 
@@ -312,15 +364,7 @@ object Clouds {
             val v = pcloud(a, secret(a), "listfolder", "path" to "/" + full(a, rel)).getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
             return (0 until v.length()).map { v.getJSONObject(it) }.map { Entry(it.getString("name"), it.optBoolean("isfolder"), it.optLong("size")) }
         }
-        val out = ArrayList<Entry>()
-        var url = item(a, rel) + "/children?\$top=200&\$select=name,size,folder"
-        while (url.isNotEmpty()) {
-            val o = graph(a, url)
-            val v = o.getJSONArray("value")
-            for (i in 0 until v.length()) v.getJSONObject(i).let { out += Entry(it.getString("name"), it.has("folder"), it.optLong("size")) }
-            url = o.optString("@odata.nextLink")
-        }
-        return out
+        return children(a, item(a, rel))
     }
 
     /** Přímá adresa souboru: platí omezenou dobu, u pCloudu jen pro síť, ze které byla vyžádaná. */
@@ -338,6 +382,8 @@ object Clouds {
         }
 
     fun write(a: CloudAcc, rel: String, data: ByteArray) {
+        // složku mohlo mezitím přesunout jiné zařízení; OneDrive by ji zápisem na starém místě potichu založil znovu
+        if (a.type == "onedrive" && !exists(a) && !moved(a, force = true)) mkdirs(a, rel.substringBeforeLast('/', ""))
         try {
             put(a, rel, data)
         } catch (_: CloudMissing) {              // složka ještě není
@@ -361,23 +407,16 @@ object Clouds {
     }
 
     fun mkdirs(a: CloudAcc, rel: String) {
-        if (a.type == "pcloud" && !exists(a) && !moved(a, force = true) && rel.trim('/') != "na-cestu") {
+        if (!exists(a) && !moved(a, force = true) && rel.trim('/') != "na-cestu") {
             // Kinosál v tomhle pCloudu ještě není → výchozí složka (dá se vybrat jiná)
-            if (!prefs.contains("folder_${a.id}")) setFolder(a, PC_DEFAULT)
+            if (a.type == "pcloud" && !prefs.contains("folder_${a.id}")) setFolder(a, PC_DEFAULT)
             mkdirs(a, "na-cestu")
         }
         var at = ""
         for (part in full(a, rel).split('/').filter { it.isNotEmpty() }) {
-            if (a.type == "pcloud") {
-                at += "/$part"
-                pcloud(a, secret(a), "createfolderifnotexists", "path" to at)
-            } else {
-                val url = if (at.isEmpty()) "$APPROOT/children" else "$APPROOT:/${enc(at)}:/children"
-                val body = JSONObject().put("name", part).put("folder", JSONObject()).put("@microsoft.graph.conflictBehavior", "fail")
-                try { graphCall(a) { it.url(url).post(body.toString().toRequestBody(JSON)) }.close() }
-                catch (e: CloudError) { if (e.message?.contains("409") != true) throw e }        // 409 = už existuje
-                at = if (at.isEmpty()) part else "$at/$part"
-            }
+            if (a.type == "pcloud") pcloud(a, secret(a), "createfolderifnotexists", "path" to "/$at/$part".replace("//", "/"))
+            else (if (folder(a).isEmpty()) APPROOT else "$GRAPH/me/drive/root").let { top -> child(a, if (at.isEmpty()) top else "$top:/${enc(at)}:", part) }
+            at = "$at/$part".trim('/')
         }
     }
 
@@ -389,7 +428,7 @@ object Clouds {
     fun delete(a: CloudAcc, rel: String, dir: Boolean = false) {
         try {
             if (a.type == "pcloud") rooted(a) { pcloud(a, secret(a), if (dir) "deletefolderrecursive" else "deletefile", "path" to "/" + full(a, rel)) }
-            else graphCall(a) { it.url(item(a, rel).removeSuffix(":")).delete() }.close()
+            else rooted(a) { graphCall(a) { it.url(item(a, rel).removeSuffix(":")).delete() } }.close()
         } catch (_: CloudMissing) {}
     }
 
@@ -418,7 +457,7 @@ object Clouds {
     }
 
     // ---------------------------------------------------------------- OneDrive
-    private fun item(a: CloudAcc, rel: String) = "$APPROOT:/${enc(full(a, rel))}:"
+    private fun item(a: CloudAcc, rel: String) = if (folder(a).isEmpty()) "$APPROOT:/${enc(full(a, rel))}:" else abs(full(a, rel))
 
     private fun token(form: Map<String, String>): JSONObject {
         val b = FormBody.Builder()
@@ -440,7 +479,8 @@ object Clouds {
     @Synchronized
     private fun bearer(a: CloudAcc): String {
         access[a.id]?.let { if (System.currentTimeMillis() < it.second) return it.first }
-        keep(a, token(mapOf("client_id" to ONE_ID, "grant_type" to "refresh_token", "refresh_token" to secret(a), "scope" to SCOPES)))
+        keep(a, token(mapOf("client_id" to ONE_ID, "grant_type" to "refresh_token", "refresh_token" to secret(a),
+            "scope" to if (needsLogin(a)) SCOPES_OLD else SCOPES)))
         return access.getValue(a.id).first
     }
 
@@ -454,6 +494,8 @@ object Clouds {
             when {
                 code == 401 && n == 0 -> access.remove(a.id)
                 (code == 429 || code == 503) && n < 3 -> Thread.sleep(minOf(20L, after) * 1000)
+                code == 403 && needsLogin(a) && folder(a).isNotEmpty() ->
+                    throw CloudError("Složka Kinosálu je teď na OneDrivu v „${folder(a)}“. V Nastavení se k OneDrivu přihlaste znovu.")
                 code == 401 || code == 403 -> throw CloudAuth(a.name)
                 code == 404 -> throw CloudMissing()
                 code == 507 -> throw CloudError("Na OneDrivu není místo")

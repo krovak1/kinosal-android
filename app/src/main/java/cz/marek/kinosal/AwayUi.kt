@@ -36,7 +36,16 @@ private val TYPES = listOf("pcloud" to "pCloud", "onedrive" to "OneDrive")
 fun AwayDialogs(vm: AppVM) {
     val av = vm.away
     NotifyPermission(av)
-    av.pickFolder?.let { FolderPicker(av, it.first) }
+    av.pickFolder?.let { FolderPicker(av, it) }
+    av.askData?.let { a ->
+        AlertDialog(
+            onDismissRequest = { av.askData = null },
+            title = { Text("Data Kinosálu") },
+            text = { Text("Ukládat do stejné složky (${Clouds.folderLabel(a)}) i databázi, metadata a nastavení? Budou se slaďovat i mimo domov.") },
+            confirmButton = { Button(onClick = { av.askData = null; vm.chooseSyncLocation(DbIo.source(a)) }) { Text("Ano") } },
+            dismissButton = { TextButton(onClick = { av.askData = null }) { Text("Ne") } },
+        )
+    }
     val u = av.ui ?: return
     AlertDialog(
         onDismissRequest = { av.close() },
@@ -130,23 +139,25 @@ fun DbPicker(vm: AppVM, onDismiss: () -> Unit, onPicked: () -> Unit = {}) {
         NetworkSheet(vm, onDismiss = onDismiss, pickFolder = true) { s -> vm.chooseSyncLocation(s); onPicked(); onDismiss() }
         return
     }
-    fun cloud(a: CloudAcc) { vm.chooseSyncLocation(DbIo.source(a)); onPicked(); onDismiss() }
+    // okno zůstává otevřené kvůli průběhu přihlášení; nad ním se pak ukáže výběr složky
+    fun cloud(type: String) = av.choose(type) { a -> vm.chooseSyncLocation(DbIo.source(a)); onPicked(); onDismiss() }
+    if (av.pickFolder != null) return
     AlertDialog(
         onDismissRequest = { av.cancelLogin(); onDismiss() },
-        title = { Text("Kam ukládat databázi?") },
+        title = { Text("Kam ukládat data Kinosálu?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Rozkoukané, zhlédnuté, rozpoznané filmy a nastavení. Na všech zařízeních (PC, telefon, tablet) vyberte totéž. " +
-                    "V pCloudu nebo na OneDrivu se to slaďuje i mimo domov.", fontSize = 14.sp)
+                Text("Rozkoukané, zhlédnuté, rozpoznané filmy a nastavení. V pCloudu nebo na OneDrivu jsou ve stejné složce i videa na " +
+                    "cestu a všechno funguje i mimo domov. Na všech zařízeních (PC, telefon, tablet) vyberte totéž.", fontSize = 14.sp)
                 LoginError(av)
                 if (av.loggingIn != null) LoginWait(av) else {
-                    OutlinedButton(onClick = { nas = true }, Modifier.fillMaxWidth()) { Text("🖧  Složka na NASu") }
                     TYPES.forEach { (t, n) ->
                         val a = av.accounts.firstOrNull { it.type == t }
-                        OutlinedButton(onClick = { if (a != null) cloud(a) else av.login(t) { cloud(it) } }, Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { cloud(t) }, enabled = !av.folderBusy, modifier = Modifier.fillMaxWidth()) {
                             Text("☁  $n" + if (a != null && a.user.isNotEmpty()) " (${a.user})" else "", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    OutlinedButton(onClick = { nas = true }, Modifier.fillMaxWidth()) { Text("🖧  Složka na NASu (jen databáze)") }
                 }
             }
         },
@@ -170,18 +181,19 @@ fun AwaySettings(vm: AppVM) {
                 Text(n, fontWeight = FontWeight.Bold)
                 Text(a?.user?.ifEmpty { "přihlášeno" } ?: "nepřihlášeno", fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { if (a != null) av.logout(a) else av.login(t) }, enabled = av.loggingIn == null) {
-                Text(if (a != null) "Odhlásit" else "Přihlásit")
+            // účet s daty Kinosálu se neodhlašuje, jen se k němu dá znovu přihlásit
+            val data = a != null && NasSync.target(vm.store)?.host == "cloud:${a.id}"
+            TextButton(onClick = { if (a != null && !data) av.logout(a) else av.login(t) }, enabled = av.loggingIn == null) {
+                Text(if (data) "Přihlásit znovu" else if (a != null) "Odhlásit" else "Přihlásit")
             }
         }
-        if (t == "pcloud" && a != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            val folder = remember(av.folderRev, a) { Clouds.folder(a) }
-            Text("Složka: $folder", Modifier.weight(1f), fontSize = 13.sp, color = Dim)
-            TextButton(onClick = { av.pickFolder = a to {} }) { Text("Změnit složku") }
+        if (a != null) {
+            val folder = remember(av.folderRev, a) { Clouds.folderLabel(a) }
+            Text("Složka: $folder", fontSize = 13.sp, color = Dim)
         }
     }
     if (av.accounts.isEmpty()) return
-    var def by remember { mutableStateOf(av.defaultCloud) }
+    var def by remember(av.folderRev) { mutableStateOf(av.defaultCloud) }
     Text("Výchozí cloud (video se začne nahrávat hned, bez potvrzování)", modifier = Modifier.padding(top = 6.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("ask" to "Vždy se zeptat", "pcloud" to "pCloud", "onedrive" to "OneDrive", "space" to "Kde je víc místa").forEach { (k, n) ->
@@ -222,10 +234,11 @@ fun AwaySettings(vm: AppVM) {
     )
 }
 
-/** Výběr složky v pCloudu klikáním (jako v AudioForge). */
+/** Výběr složky v pCloudu nebo na OneDrivu klikáním (jako v AudioForge). */
 @Composable
-private fun FolderPicker(av: AwayVM, a: CloudAcc) {
-    var path by remember { mutableStateOf("") }
+private fun FolderPicker(av: AwayVM, p: AwayVM.Pick) {
+    val a = p.acc
+    var path by remember(p) { mutableStateOf(p.current) }
     var names by remember { mutableStateOf<List<String>?>(null) }
     var err by remember { mutableStateOf("") }
     var fresh by remember { mutableStateOf(setOf<String>()) }
@@ -241,10 +254,10 @@ private fun FolderPicker(av: AwayVM, a: CloudAcc) {
     androidx.activity.compose.BackHandler(path.isNotEmpty()) { path = path.substringBeforeLast('/', "") }
     AlertDialog(
         onDismissRequest = { if (!av.folderBusy) av.closeFolder() },
-        title = { Text("Složka v pCloudu", fontSize = 19.sp) },
+        title = { Text("Kam ukládat data Kinosálu?", fontSize = 19.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("pCloud / " + path.replace("/", " / "), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(a.name + " / " + path.replace("/", " / "), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                     if (path.isNotEmpty()) item { FolderRow("↑  O složku výš") { path = path.substringBeforeLast('/', "") } }
                     val l = names
@@ -253,12 +266,13 @@ private fun FolderPicker(av: AwayVM, a: CloudAcc) {
                 }
                 if (err.isNotEmpty()) Text(err, color = Bad, fontSize = 13.sp)
                 TextButton(onClick = { newName = "" }) { Text("Nová složka") }
-                Text("Kinosál se uloží do: ${Clouds.target(path)}", fontSize = 13.sp, color = Dim)
+                Text(if (path.isNotEmpty() && path == p.current) "Tady data Kinosálu jsou: $path"
+                    else "Databáze i videa na cestu se uloží do: ${Clouds.target(path)}", fontSize = 13.sp, color = Dim)
                 if (av.folderError.isNotEmpty()) Text(av.folderError, color = Bad, fontSize = 13.sp)
                 if (av.folderBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { Button(onClick = { av.setFolder(a, path) }, enabled = !av.folderBusy) { Text("Vybrat tuto složku") } },
+        confirmButton = { Button(onClick = { av.setFolder(p, path) }, enabled = !av.folderBusy) { Text("Vybrat tuto složku") } },
         dismissButton = { TextButton(onClick = { av.closeFolder() }, enabled = !av.folderBusy) { Text("Zrušit") } },
     )
     newName?.let { n ->
@@ -271,9 +285,9 @@ private fun FolderPicker(av: AwayVM, a: CloudAcc) {
                     val c = n.replace('/', ' ').replace('\\', ' ').trim(' ', '.')
                     newName = null
                     if (c.isNotEmpty()) {
-                        val p = "$path/$c".trim('/')
-                        if (names?.contains(c) != true) fresh = fresh + p
-                        path = p
+                        val n2 = "$path/$c".trim('/')
+                        if (names?.contains(c) != true) fresh = fresh + n2
+                        path = n2
                     }
                 }) { Text("Vytvořit") }
             },

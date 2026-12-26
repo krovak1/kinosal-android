@@ -113,6 +113,27 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 Switch(checked = autoDisc, onCheckedChange = { autoDisc = it; vm.store.autoDiscover = it })
             }
 
+            Sect("Data Kinosálu: databáze a metadata (společné s PC)")
+            var sync by remember { mutableStateOf(vm.store.syncProgress) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sdílet rozkoukané, zhlédnuté a nastavení s PC a dalšími zařízeními", modifier = Modifier.weight(1f))
+                Switch(checked = sync, onCheckedChange = { sync = it; vm.store.syncProgress = it })
+            }
+            var pickDb by remember { mutableStateOf(false) }
+            val tgt = remember(vm.version, pickDb, vm.away.folderRev) { NasSync.target(vm.store) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Uloženo: ${NasSync.label(tgt)}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+            }
+            OutlinedButton(onClick = { pickDb = true }) { Text(if (tgt == null) "Vybrat cloud nebo složku" else "Změnit cloud nebo složku") }
+            if (pickDb) DbPicker(vm, onDismiss = { pickDb = false }, onPicked = { sync = true })
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }
+                vm.syncStatus?.let { Text(it, fontSize = 12.sp, color = Dim) }
+            }
+
+            AwaySettings(vm)
+
             Sect("TMDB (plakáty, popisy, herci)")
             OutlinedTextField(value = key, onValueChange = { key = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Klíč API (v3) nebo token (v4)") })
@@ -169,28 +190,6 @@ fun SettingsSheet(vm: AppVM, onDismiss: () -> Unit) {
                 listOf(1, 3, 5, 10).forEach { v ->
                     FilterChip(selected = buffer == v, onClick = { buffer = v; vm.store.bufferSec = v }, label = { Text("$v s") })
                 }
-            }
-
-            AwaySettings(vm)
-
-            Sect("Databáze sledování (společná s PC)")
-            var sync by remember { mutableStateOf(vm.store.syncProgress) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sdílet pokračování a zhlédnuté s PC verzí a dalšími zařízeními", modifier = Modifier.weight(1f))
-                Switch(checked = sync, onCheckedChange = { sync = it; vm.store.syncProgress = it })
-            }
-            var pickDb by remember { mutableStateOf(false) }
-            val tgt = remember(vm.version, pickDb) { NasSync.target(vm.store) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Uloženo: ${NasSync.label(tgt)}", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { pickDb = true }) { Text(if (tgt == null) "Vybrat" else "Změnit") }
-            }
-            Text("Na všech zařízeních (PC, Android) vyberte totéž místo.", fontSize = 12.sp, color = Dim)
-            if (pickDb) DbPicker(vm, onDismiss = { pickDb = false }, onPicked = { sync = true })
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { vm.syncNow(manual = true) }) { Text("Sladit teď") }
-                vm.syncStatus?.let { Text(it, fontSize = 12.sp, color = Dim) }
             }
 
             Sect("Stažené do telefonu")

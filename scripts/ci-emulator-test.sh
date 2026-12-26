@@ -333,15 +333,18 @@ adb logcat -c; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; 
 tap "Nastavení" "17" && sleep 2; ui "17a"
 SZ=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SZ%x*}; H=${SZ#*x}
 for i in $(seq 1 14); do
-    [ -n "$(python3 scripts/ci_ui.py find shots/17a.xml "Přihlásit" last)" ] && break
+    [ -n "$(python3 scripts/ci_ui.py find shots/17a.xml "Změnit cloud nebo složku")" ] && break
     adb shell input swipe $((W/2)) $((H*7/10)) $((W/2)) $((H*4/10)) 500; sleep 1; ui "17a"
 done
-tap "Změnit složku" "17a"; sleep 4; ui "17s"
+tap "Změnit cloud nebo složku" "17a"; sleep 2; ui "17p"
+tap "☁  pCloud" "17p"; sleep 5; ui "17s"
+tap "O složku výš" "17s" && sleep 3; ui "17s"; tap "O složku výš" "17s" && sleep 3; ui "17s"
 tap "📁  Databáze" "17s" && sleep 3; ui "17t"
-python3 scripts/ci_ui.py texts shots/17t.xml | grep -q "Kinosál se uloží do: Databáze/Kinosál" || fail "Výběr složky" "$(python3 scripts/ci_ui.py texts shots/17t.xml | cut -c1-300)"
-tap "Vybrat tuto složku" "17t"; sleep 6; ui "17a"
-grep -q "složka teď: Databáze/Kinosál" /tmp/cloud.log && python3 scripts/ci_ui.py texts shots/17a.xml | grep -q "Složka: Databáze/Kinosál" && note "Výběr složky v telefonu" "přesunuto, server ji našel" || fail "Výběr složky" "$(grep složka /tmp/cloud.log | tail -4)"
-tap "Přihlásit" "17a" last; sleep 3
+python3 scripts/ci_ui.py texts shots/17t.xml | grep -q "uloží do: Databáze/Kinosál" || fail "Výběr složky" "$(python3 scripts/ci_ui.py texts shots/17t.xml | cut -c1-300)"
+tap "Vybrat tuto složku" "17t"; sleep 8; ui "17a"
+grep -q "složka teď: Databáze/Kinosál" /tmp/cloud.log && python3 scripts/ci_ui.py texts shots/17a.xml | grep -q "– Databáze/Kinosál" && note "Výběr složky v telefonu" "přesunuto, server ji našel" || fail "Výběr složky" "$(grep složka /tmp/cloud.log | tail -4) | $(python3 scripts/ci_ui.py texts shots/17a.xml | cut -c1-600)"
+# totéž na OneDrive: cloud → přihlášení → složka
+tap "Změnit cloud nebo složku" "17a"; sleep 2; ui "17p"; tap "☁  OneDrive" "17p"; sleep 3
 URL=$(adb logcat -d -s KinosalLogin:I | grep -o 'http://10.0.2.2[^ ]*' | tail -1 | tr -d '\r')
 if [ -n "$URL" ]; then
     adb shell input keyevent KEYCODE_HOME; sleep 90
@@ -352,7 +355,9 @@ if [ -n "$URL" ]; then
     sleep 8
     grep -q "výměna kódu True" /tmp/cloud.log && note "OneDrive: výměna kódu na pozadí" "ok" || fail "OneDrive: výměna kódu" "$(grep microsoft /tmp/cloud.log | tail -3) $(adb logcat -d -s Kinosal:I | tail -5)"
     adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; ui "17b"
-    python3 scripts/ci_ui.py texts "shots/17b.xml" | grep -q "Zkušební Uživatel" && note "OneDrive přihlášen" "ok" || fail "OneDrive přihlášen" "$(python3 scripts/ci_ui.py texts shots/17b.xml | cut -c1-500)"
+    tap "📁  Databáze" "17b" && sleep 3; ui "17c"; tap "Vybrat tuto složku" "17c"; sleep 10; ui "17b"
+    grep "^onedrive:" /tmp/cloud.log | tail -1 | grep -q "'Databáze/Kinosál/kinosal-sync/android-.*json'" && ! grep "^onedrive:" /tmp/cloud.log | tail -1 | grep -q "AudioForge/Kinosal" && note "OneDrive: vše ve vybrané složce" "ok" || fail "OneDrive: složka" "$(grep '^onedrive:' /tmp/cloud.log | tail -1 | cut -c1-500)"
+    python3 scripts/ci_ui.py texts "shots/17b.xml" | grep -q "Zkušební Uživatel) – Databáze/Kinosál" && note "OneDrive přihlášen" "ok" || fail "OneDrive přihlášen" "$(python3 scripts/ci_ui.py texts shots/17b.xml | cut -c1-500)"
 else fail "OneDrive" "přihlášení se nespustilo: $(python3 scripts/ci_ui.py texts shots/17a.xml | cut -c1-400)"; fi
 crashcheck "přihlášení k OneDrivu"
 

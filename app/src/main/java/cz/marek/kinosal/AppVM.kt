@@ -266,12 +266,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun syncAsked() = store.putString("sync_asked", "1")
     fun chooseSyncLocation(s: SmbSource) {
         NasSync.setTarget(store, s)
+        if (DbIo.isCloud(s)) Clouds.get(s.host.removePrefix("cloud:"))?.let { away.useAsDefault(it) }      // totéž pro videa na cestu
         store.syncProgress = true
         store.putString("common_hash", null)      // nová složka → sloučit nastavení (u čisté instalace = obnovit)
         store.putString("matches_hash", null)
         Nas.configure(store)
         syncAsked()
-        message = "Databáze sledování: ${NasSync.label(s)}"
+        message = "Data Kinosálu: ${NasSync.label(s)}"
         bump()
         syncNow(manual = true)
     }

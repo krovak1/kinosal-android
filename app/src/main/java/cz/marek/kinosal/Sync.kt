@@ -38,7 +38,7 @@ object NasSync {
 
     fun label(s: SmbSource?): String {
         if (s == null) return "není vybraná"
-        if (DbIo.isCloud(s)) return "☁ " + (Clouds.get(s.host.removePrefix("cloud:"))?.let { a -> a.name + if (a.user.isNotEmpty()) " (${a.user})" else "" }
+        if (DbIo.isCloud(s)) return "☁ " + (Clouds.get(s.host.removePrefix("cloud:"))?.let { a -> a.name + (if (a.user.isNotEmpty()) " (${a.user})" else "") + " – " + Clouds.folderLabel(a) }
             ?: "účet už není přihlášený")
         val p = s.path.replace('/', '\\').trim('\\')
         return "\\\\${s.serverName.ifBlank { s.host }}\\${s.share}" + if (p.isNotEmpty()) "\\$p" else ""

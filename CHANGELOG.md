@@ -1,5 +1,11 @@
 # Změny
 
+## 2.6.3
+- **Jedna volba pro všechna data** (Nastavení → Data Kinosálu → Změnit cloud nebo složku): vyberete cloud, přihlásíte se a vyberete
+  složku, třeba `Databáze/Kinosál`. Je v ní databáze, metadata, nastavení i videa na cestu, v kořeni nic nevzniká
+- Složku jde vybrat **i na OneDrivu** (chce to jedno nové přihlášení)
+- Data Kinosálu a Mimo domov jsou v nastavení nahoře, hned za zdroji
+
 ## 2.6.2
 - **Výběr složky v pCloudu** klikáním (po připojení, později Nastavení → Mimo domov → Změnit složku). Přesune se i s obsahem
   a ostatní zařízení si ji najdou sama; nově se nabízí `Databáze/Kinosál`, ne složka v kořeni

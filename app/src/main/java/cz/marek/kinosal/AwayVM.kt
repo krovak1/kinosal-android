@@ -163,7 +163,8 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
     private var loginJob: Job? = null
     @Volatile private var loginCancel = false
 
-    fun login(type: String, done: (CloudAcc) -> Unit = {}) {
+    /** [ask] = i když už složka Kinosálu v cloudu je, ukázat výběr (uživatel ji chce změnit). */
+    fun login(type: String, ask: Boolean = false, done: ((CloudAcc) -> Unit)? = null) {
         if (loggingIn != null) return
         loggingIn = type
         loginCancel = false
@@ -180,10 +181,11 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                 }
                 accounts = Clouds.all()
                 vm.message = "${a.name} připojen" + if (a.user.isNotEmpty()) ": ${a.user}" else ""
-                if (a.type == "pcloud" && !withContext(Dispatchers.IO) { runCatching { Clouds.setUp(a) }.getOrDefault(true) }) {
-                    // Kinosál tu ještě není: nejdřív vybrat složku, pak teprve pokračovat
-                    pickFolder = a to { done(a) }
-                } else done(a)
+                val after = { if (done != null) done(a) else offerData(a) }
+                val ready = withContext(Dispatchers.IO) { runCatching { Clouds.setUp(a) }.getOrDefault(true) }
+                folderRev++
+                // Kinosál tu ještě není: nejdřív vybrat složku, pak teprve pokračovat
+                if (ready && !ask) after() else pickFolder = Pick(a, if (ready) Clouds.folder(a) else "", after)
                 ui?.takeIf { it.phase == "login" }?.let { show(it.media, it.startMs, it.prepare) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: android.content.ActivityNotFoundException) { vm.message = "V zařízení není prohlížeč pro přihlášení." }
@@ -192,21 +194,43 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
         }
     }
 
-    // ---------------------------------------------------------------- složka v pCloudu
-    /** Otevřený výběr složky: účet a co udělat potom. */
-    var pickFolder by mutableStateOf<Pair<CloudAcc, () -> Unit>?>(null)
+    // ---------------------------------------------------------------- složka v cloudu
+    /** Otevřený výběr složky: [current] = kde data Kinosálu teď jsou ("" = ještě nikde), [done] = co po výběru. */
+    class Pick(val acc: CloudAcc, val current: String, val done: () -> Unit)
+    var pickFolder by mutableStateOf<Pick?>(null)
+        private set
     var folderError by mutableStateOf("")
+        private set
     var folderBusy by mutableStateOf(false)
         private set
+    /** Nabídka ukládat do právě připojeného cloudu i databázi. */
+    var askData by mutableStateOf<CloudAcc?>(null)
 
-    fun closeFolder() {
-        val after = pickFolder?.second
-        pickFolder = null
-        folderError = ""
-        after?.invoke()
+    private fun offerData(a: CloudAcc) { if (!DbIo.isCloud(NasSync.target(vm.store))) askData = a }
+
+    fun useAsDefault(a: CloudAcc) { defaultCloud = a.type; folderRev++ }
+
+    /** Jedna volba na všechno: cloud → (přihlášení) → složka pro databázi, metadata i videa na cestu. */
+    fun choose(type: String, done: (CloudAcc) -> Unit) {
+        val a = accounts.firstOrNull { it.type == type }
+        if (a == null || Clouds.needsLogin(a)) { login(type, ask = a != null, done = done); return }
+        folderBusy = true
+        scope().launch {
+            val ready = withContext(Dispatchers.IO) { runCatching { Clouds.setUp(a) } }
+            folderBusy = false
+            ready.onSuccess { pickFolder = Pick(a, if (it) Clouds.folder(a) else "") { done(a) } }
+                .onFailure { loginError = vm.describeCloud(it) }
+        }
     }
 
-    fun setFolder(a: CloudAcc, path: String) {
+    fun closeFolder() {
+        pickFolder = null
+        folderError = ""
+    }
+
+    fun setFolder(p: Pick, path: String) {
+        val a = p.acc
+        if (p.current.isNotEmpty() && path == p.current) { closeFolder(); p.done(); return }
         folderBusy = true
         folderError = ""
         scope().launch {
@@ -218,6 +242,7 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                 }
                 folderRev++
                 closeFolder()
+                p.done()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { folderError = vm.describeCloud(e) }
             finally { folderBusy = false }
@@ -228,7 +253,7 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
 
     fun logout(a: CloudAcc) {
         if (NasSync.target(vm.store)?.host == "cloud:${a.id}") {
-            vm.message = "Na tomto účtu je databáze Kinosálu, nejdřív ji přesuňte jinam."
+            vm.message = "Na tomto účtu jsou data Kinosálu, nejdřív je přesuňte jinam."
             return
         }
         Clouds.remove(a.id)

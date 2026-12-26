@@ -1,18 +1,17 @@
 """Pro test v emulátoru: simulovaný pCloud a počítač doma s Kinosálem v roli Server (kód z repozitáře PC verze).
   ci_cloud.py <složka s repozitářem kinosal> <složka sdílení „video“>
 Port zapíše do /tmp/cloud_port. Soubor /tmp/cloud_down = výpadek signálu (po něm neplatí staré adresy videí)."""
-import http.server
 import json
 import os
 import sys
 import tempfile
 import threading
 import time
-import urllib.parse
 
 repo, folder = sys.argv[1:3]
 sys.path[:0] = [repo, os.path.join(repo, "tests")]
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
+import fakegraph  # noqa: E402
 import fakepcloud  # noqa: E402
 from kinosal import cloud  # noqa: E402
 from kinosal.server import core  # noqa: E402
@@ -41,36 +40,10 @@ class Cfg:
         pass
 
 
-class Microsoft(http.server.BaseHTTPRequestHandler):
-    """Přihlášení a Graph jen v rozsahu potřebném pro přihlášení k OneDrivu."""
-    def log_message(self, *a):
-        pass
-
-    def answer(self, obj, code=200):
-        b = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
-
-    def do_POST(self):
-        q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
-        ok = self.path == "/token" and q.get("code") == ["M.C5_BAY!*$$"] and len(q["code_verifier"][0]) >= 43 \
-            and "AppFolder" in q["scope"][0]
-        print("microsoft: výměna kódu", ok, flush=True)
-        self.answer({"access_token": "A", "refresh_token": "R", "expires_in": 3600} if ok else
-                    {"error": "invalid_request", "error_description": "AADSTS0: zkouška"}, 200 if ok else 400)
-
-    def do_GET(self):
-        if self.path.startswith("/me/drive?") and self.headers.get("Authorization") == "Bearer A":
-            return self.answer({"owner": {"user": {"displayName": "Zkušební Uživatel"}}})
-        self.answer({"error": {}}, 404)
-
-
-ms = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Microsoft)
-threading.Thread(target=ms.serve_forever, daemon=True).start()
-open("/tmp/ms_port", "w").write(str(ms.server_port))
+D, ms_port = fakegraph.start()              # přihlášení Microsoftu a OneDrive
+D.mkdirs("Databáze/audioforge")
+D.fail_once = False
+open("/tmp/ms_port", "w").write(str(ms_port))
 
 
 def net():
@@ -87,7 +60,7 @@ def net():
 
 threading.Thread(target=net, daemon=True).start()
 srv = core.Server(Cfg(), lambda kind, d: kind in ("status", "ready", "error") and print(kind, json.dumps(d, ensure_ascii=False), flush=True))
-c, last, folder = cloud.make(acc), None, None
+c, last, folder, last_one = cloud.make(acc), None, None, None
 while True:
     if not F.down and not os.path.exists("/tmp/cloud_wait"):
         try:
@@ -108,4 +81,11 @@ while True:
             pass
         except Exception as e:
             print("chyba:", e, flush=True)
+    if D.log:
+        D.log.clear()
+        print("microsoft: výměna kódu True", flush=True)
+    one = sorted(x for x in [*D.dirs, *D.files] if "inos" in x and "/settings" not in x)
+    if one != last_one:
+        last_one = one
+        print("onedrive:", one, flush=True)
     time.sleep(2)
