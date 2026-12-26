@@ -311,9 +311,10 @@ adb shell "run-as $PKG cat shared_prefs/kinosal.xml" | tr -d '\r' | sed 's|</map
 adb shell "run-as $PKG sh -c 'cat > shared_prefs/kinosal.xml'" < /tmp/k.xml
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 6; ui "16"
 tap "Filmy" "16" && sleep 3; ui "16a"; tap "Pel" "16a" && sleep 3; ui "16b"
+touch /tmp/cloud_wait           # server začne nahrávat, až bude aplikace na pozadí
 tap "Do cloudu" "16b" && sleep 3; ui "16c"
 python3 scripts/ci_ui.py texts shots/16c.xml | grep -qE "Požadavek odeslán|Server|Připraveno" && note "Výchozí cloud" "nahrává se bez potvrzení" || fail "Výchozí cloud" "$(python3 scripts/ci_ui.py texts shots/16c.xml | cut -c1-200)"
-adb shell input keyevent KEYCODE_HOME; sleep 25
+adb shell input keyevent KEYCODE_HOME; sleep 3; rm -f /tmp/cloud_wait; sleep 25
 N=$(adb shell dumpsys notification --noredact | tr -d '\r')
 if echo "$N" | grep -q "Připraveno. Klepnutím"; then note "Oznámení" "Připraveno – ok"; else
     fail "Oznámení" "nepřišlo; $(echo "$N" | grep -A3 "$PKG" | grep -E 'text|channel' | head -5 | tr '\n' ' ')"

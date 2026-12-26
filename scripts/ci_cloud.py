@@ -89,7 +89,7 @@ threading.Thread(target=net, daemon=True).start()
 srv = core.Server(Cfg(), lambda kind, d: kind in ("status", "ready", "error") and print(kind, json.dumps(d, ensure_ascii=False), flush=True))
 c, last, folder = cloud.make(acc), None, None
 while True:
-    if not F.down:
+    if not F.down and not os.path.exists("/tmp/cloud_wait"):
         try:
             if os.path.exists("/tmp/cloud_move"):       # na PC někdo přesunul složku Kinosálu jinam
                 os.remove("/tmp/cloud_move")
