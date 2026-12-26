@@ -22,6 +22,9 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
         private set
     var accounts by mutableStateOf(Clouds.all())
         private set
+    /** Zvýší se po změně složky, aby se překreslil její popisek. */
+    var folderRev by mutableStateOf(0)
+        private set
     /** Žádost o povolení oznámení (vyřizuje obrazovka). */
     var wantNotify by mutableStateOf(false)
     private var job: Job? = null
@@ -213,7 +216,7 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                         throw CloudError("Právě se nahrává video. Složku změňte, až bude hotové.")
                     Clouds.moveRoot(a, Clouds.target(path))
                 }
-                accounts = Clouds.all()
+                folderRev++
                 closeFolder()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { folderError = vm.describeCloud(e) }
@@ -248,6 +251,7 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                     try { Away.items(a).map { a to it } } catch (e: Exception) { err = "⚠ ${a.name}: ${vm.describeCloud(e)}"; emptyList() }
                 } to err
             }
+            folderRev++                     // složku mohlo mezitím přesunout jiné zařízení
             items.clear()
             items.addAll(l)
             itemsInfo = e.ifEmpty { if (l.isEmpty()) "Nic tu není." else "" }

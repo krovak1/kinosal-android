@@ -175,7 +175,8 @@ fun AwaySettings(vm: AppVM) {
             }
         }
         if (t == "pcloud" && a != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Složka: ${Clouds.folder(a)}", Modifier.weight(1f), fontSize = 13.sp, color = Dim)
+            val folder = remember(av.folderRev, a) { Clouds.folder(a) }
+            Text("Složka: $folder", Modifier.weight(1f), fontSize = 13.sp, color = Dim)
             TextButton(onClick = { av.pickFolder = a to {} }) { Text("Změnit složku") }
         }
     }
