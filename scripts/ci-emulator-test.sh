@@ -321,7 +321,7 @@ if echo "$N" | grep -q "Připraveno. Klepnutím"; then note "Oznámení" "Připr
 fi
 crashcheck "oznámení"
 grep -q "databáze: .*android-" /tmp/cloud.log && note "Databáze v cloudu" "$(grep 'databáze:' /tmp/cloud.log | tail -1)" || fail "Databáze v cloudu" "telefon do ní nezapsal"
-if grep -q "složka: Databáze/kinosál" /tmp/cloud.log && ! grep -q "vznikla znovu" /tmp/cloud.log; then note "Přesunutá složka" "telefon ji našel"; else fail "Přesunutá složka" "$(grep složka /tmp/cloud.log | sort | uniq -c | head -3)"; fi
+if grep -q "složka: Filmy/Kino" /tmp/cloud.log && ! grep -q "vznikla znovu" /tmp/cloud.log; then note "Přesunutá složka" "telefon ji našel"; else fail "Přesunutá složka" "$(grep složka /tmp/cloud.log | sort | uniq -c | head -3)"; fi
 note "Server" "$(grep -E '^(ready|error|chyba|signál)' /tmp/cloud.log | cut -c1-220 | tail -8)"
 
 # 17) přihlášení k OneDrivu (simulovaný Microsoft): dlouhé přihlašování v prohlížeči, aplikace minutu a půl na pozadí
@@ -335,6 +335,11 @@ for i in $(seq 1 14); do
     [ -n "$(python3 scripts/ci_ui.py find shots/17a.xml "Přihlásit" last)" ] && break
     adb shell input swipe $((W/2)) $((H*7/10)) $((W/2)) $((H*4/10)) 500; sleep 1; ui "17a"
 done
+tap "Změnit složku" "17a"; sleep 4; ui "17s"
+tap "📁  Databáze" "17s" && sleep 3; ui "17t"
+python3 scripts/ci_ui.py texts shots/17t.xml | grep -q "Kinosál se uloží do: Databáze/Kinosál" || fail "Výběr složky" "$(python3 scripts/ci_ui.py texts shots/17t.xml | cut -c1-300)"
+tap "Vybrat tuto složku" "17t"; sleep 6; ui "17a"
+grep -q "složka teď: Databáze/Kinosál" /tmp/cloud.log && python3 scripts/ci_ui.py texts shots/17a.xml | grep -q "Složka: Databáze/Kinosál" && note "Výběr složky v telefonu" "přesunuto, server ji našel" || fail "Výběr složky" "$(grep složka /tmp/cloud.log | tail -4)"
 tap "Přihlásit" "17a" last; sleep 3
 URL=$(adb logcat -d -s KinosalLogin:I | grep -o 'http://10.0.2.2[^ ]*' | tail -1 | tr -d '\r')
 if [ -n "$URL" ]; then

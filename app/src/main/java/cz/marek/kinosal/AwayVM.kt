@@ -177,12 +177,47 @@ class AwayVM(private val vm: AppVM, private val scope: () -> CoroutineScope) {
                 }
                 accounts = Clouds.all()
                 vm.message = "${a.name} připojen" + if (a.user.isNotEmpty()) ": ${a.user}" else ""
-                done(a)
+                if (a.type == "pcloud" && !withContext(Dispatchers.IO) { runCatching { Clouds.setUp(a) }.getOrDefault(true) }) {
+                    // Kinosál tu ještě není: nejdřív vybrat složku, pak teprve pokračovat
+                    pickFolder = a to { done(a) }
+                } else done(a)
                 ui?.takeIf { it.phase == "login" }?.let { show(it.media, it.startMs, it.prepare) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: android.content.ActivityNotFoundException) { vm.message = "V zařízení není prohlížeč pro přihlášení." }
             catch (e: Exception) { if (!e.message.isNullOrEmpty()) loginError = "Přihlášení se nepovedlo: ${vm.describeCloud(e)}" }
             finally { loggingIn = null; LoginService.stop(ctx) }
+        }
+    }
+
+    // ---------------------------------------------------------------- složka v pCloudu
+    /** Otevřený výběr složky: účet a co udělat potom. */
+    var pickFolder by mutableStateOf<Pair<CloudAcc, () -> Unit>?>(null)
+    var folderError by mutableStateOf("")
+    var folderBusy by mutableStateOf(false)
+        private set
+
+    fun closeFolder() {
+        val after = pickFolder?.second
+        pickFolder = null
+        folderError = ""
+        after?.invoke()
+    }
+
+    fun setFolder(a: CloudAcc, path: String) {
+        folderBusy = true
+        folderError = ""
+        scope().launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (Clouds.setUp(a) && Away.items(a).any { it.state in setOf("uploading", "transcoding", "waiting") })
+                        throw CloudError("Právě se nahrává video. Složku změňte, až bude hotové.")
+                    Clouds.moveRoot(a, Clouds.target(path))
+                }
+                accounts = Clouds.all()
+                closeFolder()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { folderError = vm.describeCloud(e) }
+            finally { folderBusy = false }
         }
     }
 

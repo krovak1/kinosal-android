@@ -1,10 +1,12 @@
 package cz.marek.kinosal
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -34,6 +36,7 @@ private val TYPES = listOf("pcloud" to "pCloud", "onedrive" to "OneDrive")
 fun AwayDialogs(vm: AppVM) {
     val av = vm.away
     NotifyPermission(av)
+    av.pickFolder?.let { FolderPicker(av, it.first) }
     val u = av.ui ?: return
     AlertDialog(
         onDismissRequest = { av.close() },
@@ -165,12 +168,15 @@ fun AwaySettings(vm: AppVM) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(n, fontWeight = FontWeight.Bold)
-                if (t == "pcloud" && a != null) Text("Složka: ${Clouds.folder(a)} (mění se na počítači)", fontSize = 12.sp, color = Dim)
                 Text(a?.user?.ifEmpty { "přihlášeno" } ?: "nepřihlášeno", fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = { if (a != null) av.logout(a) else av.login(t) }, enabled = av.loggingIn == null) {
                 Text(if (a != null) "Odhlásit" else "Přihlásit")
             }
+        }
+        if (t == "pcloud" && a != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Složka: ${Clouds.folder(a)}", Modifier.weight(1f), fontSize = 13.sp, color = Dim)
+            TextButton(onClick = { av.pickFolder = a to {} }) { Text("Změnit složku") }
         }
     }
     if (av.accounts.isEmpty()) return
@@ -213,4 +219,69 @@ fun AwaySettings(vm: AppVM) {
         confirmButton = { Button(onClick = { askAll = false; av.deleteItems(av.items.toList()) }) { Text("Smazat vše") } },
         dismissButton = { TextButton(onClick = { askAll = false }) { Text("Zrušit") } },
     )
+}
+
+/** Výběr složky v pCloudu klikáním (jako v AudioForge). */
+@Composable
+private fun FolderPicker(av: AwayVM, a: CloudAcc) {
+    var path by remember { mutableStateOf("") }
+    var names by remember { mutableStateOf<List<String>?>(null) }
+    var err by remember { mutableStateOf("") }
+    var fresh by remember { mutableStateOf(setOf<String>()) }
+    var newName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(path) {
+        names = null
+        err = ""
+        if (path in fresh) { names = emptyList(); return@LaunchedEffect }       // vznikne až při použití
+        try { names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Clouds.folders(a, path) } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { names = emptyList(); err = e.message.orEmpty() }
+    }
+    androidx.activity.compose.BackHandler(path.isNotEmpty()) { path = path.substringBeforeLast('/', "") }
+    AlertDialog(
+        onDismissRequest = { if (!av.folderBusy) av.closeFolder() },
+        title = { Text("Složka v pCloudu", fontSize = 19.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("pCloud / " + path.replace("/", " / "), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                    if (path.isNotEmpty()) item { FolderRow("↑  O složku výš") { path = path.substringBeforeLast('/', "") } }
+                    val l = names
+                    if (l == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    else items(l.size) { i -> FolderRow("📁  ${l[i]}") { path = "$path/${l[i]}".trim('/') } }
+                }
+                if (err.isNotEmpty()) Text(err, color = Bad, fontSize = 13.sp)
+                TextButton(onClick = { newName = "" }) { Text("Nová složka") }
+                Text("Kinosál se uloží do: ${Clouds.target(path)}", fontSize = 13.sp, color = Dim)
+                if (av.folderError.isNotEmpty()) Text(av.folderError, color = Bad, fontSize = 13.sp)
+                if (av.folderBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { Button(onClick = { av.setFolder(a, path) }, enabled = !av.folderBusy) { Text("Vybrat tuto složku") } },
+        dismissButton = { TextButton(onClick = { av.closeFolder() }, enabled = !av.folderBusy) { Text("Zrušit") } },
+    )
+    newName?.let { n ->
+        AlertDialog(
+            onDismissRequest = { newName = null },
+            title = { Text("Nová složka") },
+            text = { androidx.compose.material3.OutlinedTextField(n, { newName = it }, singleLine = true, label = { Text("Název") }) },
+            confirmButton = {
+                Button(onClick = {
+                    val c = n.replace('/', ' ').replace('\\', ' ').trim(' ', '.')
+                    newName = null
+                    if (c.isNotEmpty()) {
+                        val p = "$path/$c".trim('/')
+                        if (names?.contains(c) != true) fresh = fresh + p
+                        path = p
+                    }
+                }) { Text("Vytvořit") }
+            },
+            dismissButton = { TextButton(onClick = { newName = null }) { Text("Zrušit") } },
+        )
+    }
+}
+
+@Composable
+private fun FolderRow(text: String, onClick: () -> Unit) {
+    Text(text, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

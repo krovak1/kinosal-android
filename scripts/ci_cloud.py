@@ -22,6 +22,8 @@ F.oauth = {"T"}
 F.tokens["T"] = "test@example.com"
 F.throttle = 3                          # ~85 kB/s: film se načítá průběžně a výpadek ho opravdu zastaví
 acc = {"id": "p1", "type": "pcloud", "host": hosts["eu"], "scheme": "http", "token": "T", "user": "test@example.com"}
+F.mkdirs("/Kinosal/na-cestu")                 # složka ze starší verze
+F.mkdirs("/Databáze/audioforge")
 open("/tmp/cloud_port", "w").write(hosts["eu"].rsplit(":", 1)[1])
 
 
@@ -85,14 +87,17 @@ def net():
 
 threading.Thread(target=net, daemon=True).start()
 srv = core.Server(Cfg(), lambda kind, d: kind in ("status", "ready", "error") and print(kind, json.dumps(d, ensure_ascii=False), flush=True))
-c, last = cloud.make(acc), None
+c, last, folder = cloud.make(acc), None, None
 while True:
     if not F.down:
         try:
             if os.path.exists("/tmp/cloud_move"):       # na PC někdo přesunul složku Kinosálu jinam
                 os.remove("/tmp/cloud_move")
-                print("složka:", c.move_root("Databáze/kinosál"), flush=True)
+                print("složka:", c.move_root("Filmy/Kino"), flush=True)
             srv.poll_once()
+            if acc.get("folder") != folder:
+                folder = acc.get("folder")
+                print("složka teď:", folder, flush=True)
             if acc.get("folder") and F.folder_by_path("/Kinosal") is not None:
                 print("složka: stará /Kinosal vznikla znovu", flush=True)
             db = sorted(n for n, d, *_ in c.list_dir("kinosal-sync") if not d)

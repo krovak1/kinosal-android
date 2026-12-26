@@ -47,6 +47,7 @@ object Clouds {
     private val APPROOT get() = "$GRAPH/me/drive/special/approot"
     private const val SCOPES = "Files.Read Files.ReadWrite.AppFolder offline_access"
     private const val ROOT = "Kinosal"
+    private const val PC_DEFAULT = "Databáze/Kinosál"
     private val JSON = "application/json".toMediaType()
     private val BIN = "application/octet-stream".toMediaType()
 
@@ -257,6 +258,50 @@ object Clouds {
         return true
     }
 
+    private fun setFolder(a: CloudAcc, p: String) = prefs.edit().putString("folder_${a.id}", p).apply()
+
+    /** Má už Kinosál v tomhle pCloudu svou složku? (najde i přesunutou) */
+    fun setUp(a: CloudAcc): Boolean = a.type != "pcloud" || exists(a) || moved(a, force = true)
+
+    /** Podsložky pro výběr složky. */
+    fun folders(a: CloudAcc, path: String): List<String> {
+        val v = pcloud(a, secret(a), "listfolder", "path" to "/" + path.trim('/'), "nofiles" to "1").getJSONObject("metadata").optJSONArray("contents")
+            ?: return emptyList()
+        return (0 until v.length()).map { v.getJSONObject(it) }.filter { it.optBoolean("isfolder") }.map { it.getString("name") }
+            .sortedBy { it.lowercase() }
+    }
+
+    private fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+
+    /** Vybraná složka → kam se Kinosál uloží: do vybrané „Kinosál“, jinak do nové složky v ní. */
+    fun target(path: String): String = path.trim('/').let {
+        if (plain(it.substringAfterLast('/')) == "kinosal") it else "$it/Kinosál".trim('/')
+    }
+
+    /** Přesune složku Kinosálu i s obsahem (na pCloudu jedno přejmenování); ostatní zařízení si ji najdou sama. */
+    fun moveRoot(a: CloudAcc, path: String) {
+        val t = secret(a)
+        moved(a, force = true)
+        val new = path.trim('/')
+        val old = folder(a)
+        if (new.equals(old, ignoreCase = true) && exists(a)) return
+        if ("$new/".startsWith("$old/") && new != old) throw CloudError("Složku nejde přesunout do ní samotné.")
+        val inside = try {
+            pcloud(a, t, "listfolder", "path" to "/$new").getJSONObject("metadata").optJSONArray("contents") ?: JSONArray()
+        } catch (_: CloudMissing) { null }
+        val names = (0 until (inside?.length() ?: 0)).map { inside!!.getJSONObject(it).getString("name") }
+        if ("na-cestu" in names) throw CloudError("Ve složce $new už Kinosál jednou je.")
+        if (names.isNotEmpty()) throw CloudError("Složka $new není prázdná, vyberte jinou.")
+        var at = ""
+        for (part in new.split('/').dropLast(1)) { at += "/$part"; pcloud(a, t, "createfolderifnotexists", "path" to at) }
+        if (exists(a)) {
+            if (inside != null) pcloud(a, t, "deletefolder", "path" to "/$new")
+            pcloud(a, t, "renamefolder", "path" to "/$old", "topath" to "/$new")
+        } else pcloud(a, t, "createfolderifnotexists", "path" to "/$new")
+        pcloud(a, t, "createfolderifnotexists", "path" to "/$new/na-cestu")
+        setFolder(a, new)
+    }
+
     private fun <T> rooted(a: CloudAcc, fn: () -> T): T =
         try { fn() } catch (e: CloudMissing) { if (moved(a)) fn() else throw e }
 
@@ -316,7 +361,11 @@ object Clouds {
     }
 
     fun mkdirs(a: CloudAcc, rel: String) {
-        if (a.type == "pcloud" && !exists(a) && !moved(a, force = true) && rel.trim('/') != "na-cestu") mkdirs(a, "na-cestu")
+        if (a.type == "pcloud" && !exists(a) && !moved(a, force = true) && rel.trim('/') != "na-cestu") {
+            // Kinosál v tomhle pCloudu ještě není → výchozí složka (dá se vybrat jiná)
+            if (!prefs.contains("folder_${a.id}")) setFolder(a, PC_DEFAULT)
+            mkdirs(a, "na-cestu")
+        }
         var at = ""
         for (part in full(a, rel).split('/').filter { it.isNotEmpty() }) {
             if (a.type == "pcloud") {

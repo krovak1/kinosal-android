@@ -1,7 +1,8 @@
 # Změny
 
 ## 2.6.2
-- pCloud: když se složka Kinosálu na počítači přesune jinam (třeba do `Databáze/Kinosál`), telefon si ji najde sám
+- **Výběr složky v pCloudu** klikáním (po připojení, později Nastavení → Mimo domov → Změnit složku). Přesune se i s obsahem
+  a ostatní zařízení si ji najdou sama; nově se nabízí `Databáze/Kinosál`, ne složka v kořeni
 
 ## 2.6.1
 - Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
