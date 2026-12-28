@@ -18,12 +18,12 @@ val ksPass = System.getenv("KINOSAL_KEYSTORE_PASS") ?: ksProps.getProperty("stor
 
 android {
     namespace = "cz.marek.kinosal"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "cz.marek.kinosal"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 32
         versionName = "2.6.3"
     }
