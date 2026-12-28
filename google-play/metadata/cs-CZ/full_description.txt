@@ -1,0 +1,13 @@
+Přehraje filmy a seriály ze sdílené složky na domácím serveru (NAS, Windows, Linux) a sám z nich udělá přehlednou knihovnu.
+
+• Sám najde servery v domácí síti
+• Plakáty, popisy, herci a názvy dílů z databáze TMDB
+• Pokračování tam, kde jste skončili, a další díl
+• Řazení, filtry a hledání
+• Zvuk, titulky ze souboru i vedle něj
+• Obraz v obraze
+• Telefon, tablet i Android TV
+
+Tento produkt používá rozhraní TMDB, ale TMDB ho neschvaluje ani necertifikuje. Pro plakáty potřebujete vlastní bezplatný klíč z themoviedb.org.
+
+Aplikace je zdarma, bez reklam a nákupů. Zdrojový kód: github.com/krovak1/kinosal-android
